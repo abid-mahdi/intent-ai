@@ -1,0 +1,25 @@
+{
+  "name": "intent-ai",
+  "version": "0.1.0",
+  "description": "A compiler from structured specs to application code.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "intent": "dist/src/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc && chmod +x dist/src/cli.js",
+    "test": "rm -rf dist && npm run build && node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.0.2"
+  }
+}

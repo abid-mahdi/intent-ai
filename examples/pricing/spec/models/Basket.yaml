@@ -1,0 +1,5 @@
+model: Basket
+uses: [models.Item]
+fields:
+  items: List<Item>
+  discountPercent: Int?

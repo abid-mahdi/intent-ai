@@ -1,0 +1,47 @@
+# Written by intent. Do not edit.
+version: 1
+scaffold:
+  swift/Package.swift: 309b0e294bc0af78
+  swift/Sources/PricingDemo/Module.swift: 8ad9e534f78816a5
+  swift/Tests/PricingDemoTests/Support.swift: ce3bad0eacf38e6c
+components:
+  models.Item:
+    spec: c4d43c5cec029b2a
+    interface: c0afa3e5c8944ea7
+    deps: {}
+    files:
+      swift/Sources/PricingDemo/Models/Item.swift: 0bc318f0f4650b93
+  models.Basket:
+    spec: 8455d5a4a4af12ea
+    interface: 233b8ef2ee7b59a5
+    deps:
+      models.Item: c0afa3e5c8944ea7
+    files:
+      swift/Sources/PricingDemo/Models/Basket.swift: 6bd97aaebcf72478
+  logic.Pricing:
+    spec: 8dc7d2a3fb4797a4
+    interface: aaee3d6833bb146b
+    deps:
+      models.Basket: 233b8ef2ee7b59a5
+    model: claude-sonnet-5-5
+    files:
+      swift/Sources/PricingDemo/Logic/PricingError.swift: 998a709b1fa60aaa
+      swift/Tests/PricingDemoTests/PricingTests.swift: 9ccc5a09d7a41a86
+      swift/Sources/PricingDemo/Logic/Pricing.swift: ee04f20e365ebeaa
+  state.Checkout:
+    spec: 2b8a921bfa69f685
+    interface: c3d6393dd1a4caf5
+    deps:
+      models.Basket: 233b8ef2ee7b59a5
+      logic.Pricing: aaee3d6833bb146b
+    model: claude-sonnet-5-5
+    files:
+      swift/Sources/PricingDemo/State/CheckoutState.swift: 794ed471602a7389
+  view.CheckoutView:
+    spec: 4d9b8ef1ac5c9933
+    interface: d89ed835e4193d80
+    deps:
+      state.Checkout: c3d6393dd1a4caf5
+    model: claude-sonnet-5-5
+    files:
+      swift/Sources/PricingDemo/Screens/CheckoutView.swift: cf17e5f20c162e06

@@ -1,0 +1,5 @@
+model: Item
+fields:
+  name: String
+  price: Decimal
+  quantity: Int

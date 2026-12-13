@@ -1,0 +1,14 @@
+state: Checkout
+uses: [models.Basket, logic.Pricing]
+fields:
+  basket: Basket
+  total: Decimal
+  isPaying: Bool
+actions:
+  add:
+    input: { item: Item }
+    rules:
+      - append the item to the basket and recalculate total with Pricing.basketTotal
+  pay:
+    rules:
+      - do nothing when the basket is empty, otherwise set isPaying to true

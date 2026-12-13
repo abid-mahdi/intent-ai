@@ -1,0 +1,10 @@
+view: CheckoutView
+uses: [state.Checkout]
+states:
+  empty: { shows: [emptyMessage], hides: [payButton] }
+  filled: { shows: [itemList, totalLabel, payButton] }
+  paying: { shows: [spinner], disabled: [payButton] }
+actions:
+  - { tap: payButton, from: filled, to: paying }
+layout: itemList above totalLabel above payButton
+style: warm, rounded, large total
