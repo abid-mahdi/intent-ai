@@ -26,8 +26,17 @@ function parseYaml(text: string): unknown {
     return document.toJS();
 }
 
-// Names become Swift identifiers and file paths. The Swift compiler rejects reserved words and clashes.
-const name = z.string().regex(/^[A-Za-z][A-Za-z0-9]*$/, "must be letters and digits");
+const reserved = new Set(
+    ("Any Array Bool Character Codable Data Date Decimal Dictionary Double Element Equatable Error Float Hashable Int " +
+        "Never Observable Optional Result Self Sendable Set String Task Type UUID View Void as associatedtype await break " +
+        "case catch class continue default defer deinit do else enum extension fallthrough false fileprivate for func guard " +
+        "if import in init inout internal is let nil operator precedencegroup private protocol public repeat rethrows " +
+        "return self static struct subscript super switch throw throws true try typealias var where while").split(" "),
+);
+const name = z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9]*$/, "must be letters and digits")
+    .refine((value) => !reserved.has(value), "is a reserved word");
 const typeName = name.regex(/^[A-Z]/, "must start with a capital");
 const text = z.string().optional();
 const strings = z.array(z.string()).default([]);
@@ -102,7 +111,6 @@ export function parseType(source: string): Type {
     throw new Error(`unknown type "${source}"`);
 }
 
-/** The zod schema a case value of this type must satisfy. */
 function valueSchema(type: Type, models: Map<string, ModelSpec>): z.ZodType {
     if (type.kind === "optional") return valueSchema(type.of, models).nullable();
     if (type.kind === "list") return z.array(valueSchema(type.of, models));
@@ -116,7 +124,6 @@ function valueSchema(type: Type, models: Map<string, ModelSpec>): z.ZodType {
     return z.strictObject(Object.fromEntries(fields));
 }
 
-/** A numbered list of at most five lines, with the rest counted. */
 export function numbered(items: string[]): string {
     const shown = items.slice(0, 5).map((item, index) => `${index + 1}. ${item}`);
     if (items.length > 5) shown.push(`   +${items.length - 5} more`);
@@ -124,10 +131,12 @@ export function numbered(items: string[]): string {
 }
 
 const describe = (error: z.ZodError): string =>
-    error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");
+    error.issues
+        .map((i) => [i.path.join("."), i.code === "invalid_key" ? i.issues[0]?.message : i.message].filter(Boolean).join(": "))
+        .join("; ");
 
 function fail(problems: string[]): void {
-    if (problems.length) throw new Error(`Fix ${problems.length} spec error(s):\n${numbered(problems)}`);
+    if (problems.length) throw new Error(`Fix ${problems.length} spec error(s):\n${numbered([...new Set(problems)])}`);
 }
 
 function readComponents(root: string, problems: string[]): Component[] {
@@ -156,7 +165,22 @@ function readComponents(root: string, problems: string[]): Component[] {
     });
 }
 
-/** Checks links and returns the components ordered so each comes after the ones it uses. */
+export const errorNames = (spec: LogicSpec): string[] => [...new Set(Object.values(spec.operations).flatMap((o) => o.errors))];
+export const declaredName = (c: Component): string => (c.layer === "state" ? `${c.name}State` : c.name);
+
+function checkNames(components: Component[], problems: string[]): void {
+    const owners = new Map<string, string>();
+    for (const component of components) {
+        const declared = [declaredName(component)];
+        if (component.layer === "logic" && errorNames(component.spec).length) declared.push(`${component.name}Error`);
+        for (const each of declared) {
+            const owner = owners.get(each);
+            if (owner) problems.push(`${component.id}: the name ${each} is already taken by ${owner}`);
+            owners.set(each, component.id);
+        }
+    }
+}
+
 function link(components: Component[], problems: string[]): Component[] {
     const byId = new Map(components.map((c) => [c.id, c]));
     const ordered = new Set<Component>();
@@ -194,7 +218,7 @@ function typesUsed(component: Component): string[] {
     return [fields, ...Object.values(actions).map((a) => a.input)].flatMap((p) => Object.values(p));
 }
 
-/** Every model a component names must be in uses, directly or through another model: rebuilds depend on it. */
+/** Rebuilds follow `uses`, so every model a component names must be reachable through it. */
 function checkTypes(component: Component, models: Map<string, ModelSpec>, problems: string[]): void {
     const visible = new Set(component.uses);
     for (const id of visible) models.get(id.replace("models.", ""))?.uses.forEach((each) => visible.add(each));
@@ -214,13 +238,18 @@ function checkTypes(component: Component, models: Map<string, ModelSpec>, proble
 function checkBehaviour(component: Component, models: Map<string, ModelSpec>, problems: string[]): void {
     if (component.layer === "logic") {
         for (const [operationName, { input, output, errors, cases }] of Object.entries(component.spec.operations)) {
-            const inputs = z.tuple(Object.values(input).map((s) => valueSchema(parseType(s), models)) as [z.ZodType]);
+            const inputs = Object.entries(input).map(([key, type]) => [key, valueSchema(parseType(type), models)] as const);
             const result = valueSchema(parseType(output), models);
             const expectations = new Map<string, string>();
             cases.forEach((each, index) => {
                 const label = `${component.id}: ${operationName} case ${index + 1}`;
-                const checks = [inputs.safeParse(each.in), each.error ? undefined : result.safeParse(each.out)];
-                for (const check of checks) if (check && !check.success) problems.push(`${label}: ${describe(check.error)}`);
+                const verify = (field: string, schema: z.ZodType, value: unknown): void => {
+                    const checked = schema.safeParse(value);
+                    if (!checked.success) problems.push(`${label}: ${field}: ${describe(checked.error)}`);
+                };
+                if (each.in.length !== inputs.length) problems.push(`${label}: expected ${inputs.length} input(s), got ${each.in.length}`);
+                else inputs.forEach(([field, schema], position) => verify(field, schema, each.in[position]));
+                if (!each.error) verify("out", result, each.out);
                 if (each.error && !errors.includes(each.error)) problems.push(`${label}: ${each.error} is not listed in errors`);
                 const key = JSON.stringify(each.in);
                 const expected = JSON.stringify([each.out, each.error]);
@@ -250,6 +279,7 @@ export function loadProject(root: string): Project {
     const problems: string[] = [];
     const components = link(readComponents(root, problems), problems);
     const models = new Map(components.flatMap((c) => (c.layer === "models" ? [[c.name, c.spec] as const] : [])));
+    checkNames(components, problems);
     components.forEach((c) => checkTypes(c, models, problems));
     fail(problems);
     components.forEach((c) => checkBehaviour(c, models, problems));

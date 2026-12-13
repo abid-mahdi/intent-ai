@@ -57,7 +57,6 @@ const swiftTest: Test = async (directory, expected) => {
     return judgeTestRun(result, read(report), expected);
 };
 
-/** The lines that explain a failure, without the build noise around them. */
 function failureLines(output: string): string[] {
     const lines = output.trim().split("\n");
     const relevant = lines.filter((line) => /error:|✘|recorded an issue|Expected \d+ tests/.test(line));
@@ -89,7 +88,6 @@ function readLock(project: Project): z.infer<typeof lockSchema> {
     return lock;
 }
 
-/** What other components compile against. Rules, cases and notes are left out. */
 function surface(c: Component): unknown {
     if (c.layer === "models") return [c.spec.fields, c.spec.values];
     if (c.layer === "logic") return Object.entries(c.spec.operations).map(([name, o]) => [name, o.input, o.output, o.errors]);
@@ -173,7 +171,6 @@ export function makePlan(project: Project) {
         return { component, previous, spec, interfaceHash, interfaceChanged, deps, mechanical: written, tests: testFiles, testCount, source, reason };
     });
 
-    // Anything in a generated folder, or where the package manifest goes, that intent did not create.
     const known = new Set(recorded.flatMap(([, files]) => Object.keys(files)));
     if (existsSync(join(project.root, "swift/Package.swift"))) present.push("swift/Package.swift");
     const unmanaged = present.filter((file) => !known.has(file));
@@ -233,6 +230,8 @@ export async function build(project: Project, options: Options = {}): Promise<bo
                 rmSync(sandbox, { recursive: true, force: true });
                 copyPackage(staging, sandbox);
                 let prompt = swiftPrompt(project, step.component);
+                const current = read(join(project.root, source));
+                if (current !== undefined) prompt += `\nThe current code:\n${current}\nEdit it; change only what the spec now requires.`;
                 if (feedback.length) prompt += `\nLast attempt failed. Fix the code, not the expectations.\n${feedback.join("\n").slice(0, 6000)}`;
                 await generate({ directory: sandbox, model, prompt });
 
@@ -280,7 +279,6 @@ export async function build(project: Project, options: Options = {}): Promise<bo
     }
 }
 
-/** Everything that stops the committed code from matching the specs. */
 export const changes = (plan: ReturnType<typeof makePlan>): string[] => [
     ...plan.handEdited.map((file) => `${file}: changed by hand or missing`),
     ...plan.unmanaged.map((file) => `${file}: not created by intent`),
@@ -289,7 +287,6 @@ export const changes = (plan: ReturnType<typeof makePlan>): string[] => [
     ...new Set(plan.stale.map((file) => `${file}: out of date (no AI needed)`)),
 ];
 
-/** Verifies committed code against the specs and lockfile. Uses no model and changes nothing. */
 export async function check(project: Project, test: Test = swiftTest): Promise<{ problems: string[]; tests: number }> {
     const plan = makePlan(project);
     const problems = changes(plan);

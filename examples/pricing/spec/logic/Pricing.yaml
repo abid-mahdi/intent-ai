@@ -8,7 +8,7 @@ operations:
     rules:
       - percent must be between 0 and 100 inclusive, otherwise InvalidPercent
       - take percent off total
-      - round the result to 2 decimal places, halves go up
+      - round the result to 2 places, halves go up
     cases:
       - { name: typical, in: [50.00, 10], out: 45.00 }
       - { name: zero percent, in: [50.00, 0], out: 50.00 }

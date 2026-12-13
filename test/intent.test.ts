@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { build, check, judgeTestRun, makePlan, specHash, type Generate, type Test } from "../src/build.js";
 import { loadProject } from "../src/spec.js";
-import { tests as testFiles } from "../src/swift.js";
+import { scaffold, tests as testFiles } from "../src/swift.js";
 
 const pricing = `logic: Pricing
 operations:
@@ -211,4 +211,34 @@ test("key order alone is not a spec change, but parameter order is", async () =>
     await build(loadProject(root), { generate: generator(), test: passing });
     write(root, "spec/logic/Sum.yaml", two("{ b: Int, a: Int }"));
     assert.deepEqual(makePlan(loadProject(root)).steps.filter((s) => s.reason).map((s) => s.component.id), ["logic.Sum"]);
+});
+
+test("rejects reserved words and clashing Swift names with clear errors", () => {
+    assert.match(problems({ "spec/state/Cart.yaml": state.replace("total: Decimal", "class: Int") }), /fields\.class: is a reserved word/);
+    assert.match(problems({ "spec/models/CartState.yaml": "model: CartState\nfields: { a: Int }\n" }), /CartState is already taken by models\.CartState/);
+});
+
+test("names the input or output that a case gets wrong", () => {
+    const logic = (from: string, to: string) => problems({ "spec/logic/Pricing.yaml": pricing.replace(from, to) });
+    assert.match(logic("[10.10]", '["ten"]'), /case 1: total: expected a plain decimal number/);
+    assert.match(logic("[10.10]", "[]"), /case 1: expected 1 input\(s\), got 0/);
+    assert.match(logic("out: 5.05", "out: abc"), /case 1: out: expected a plain decimal number/);
+});
+
+test("gives the model the existing code when it regenerates", async () => {
+    const root = fixture();
+    await build(loadProject(root), { generate: generator(), test: passing });
+    const prompts: string[] = [];
+    const generate: Generate = async (request) => {
+        prompts.push(request.prompt);
+        await generator()(request);
+    };
+    write(root, "spec/logic/Pricing.yaml", pricing.replace("halve it", "halve the total"));
+    await build(loadProject(root), { generate, test: passing });
+    assert.ok(prompts[0]?.includes(`The current code:\n// ${logicFile}\n`));
+});
+
+test("test helpers in generated code never force unwrap", () => {
+    const support = scaffold(loadProject(fixture())).get("swift/Tests/DemoTests/Support.swift")!;
+    assert.doesNotMatch(support, /try!|\)!/);
 });
