@@ -6,20 +6,20 @@ scaffold:
   swift/Tests/PricingDemoTests/Support.swift: 64377d4ec59417d5
 components:
   models.Item:
-    spec: 0311ec515ec31e0a
+    spec: 09025851a6a194f2
     interface: c0afa3e5c8944ea7
     deps: {}
     files:
       swift/Sources/PricingDemo/Models/Item.swift: 0bc318f0f4650b93
   models.Basket:
-    spec: caf832906ae195f1
+    spec: 66eed9572deb3234
     interface: 233b8ef2ee7b59a5
     deps:
       models.Item: c0afa3e5c8944ea7
     files:
       swift/Sources/PricingDemo/Models/Basket.swift: 6bd97aaebcf72478
   logic.Pricing:
-    spec: 69997393469afe73
+    spec: 6b553b93410f5ff7
     interface: aaee3d6833bb146b
     deps:
       models.Basket: 233b8ef2ee7b59a5
@@ -29,7 +29,7 @@ components:
       swift/Tests/PricingDemoTests/PricingTests.swift: 9ccc5a09d7a41a86
       swift/Sources/PricingDemo/Logic/Pricing.swift: ee04f20e365ebeaa
   state.Checkout:
-    spec: 42255a33876f7b70
+    spec: 132e08e7f8a838dd
     interface: c3d6393dd1a4caf5
     deps:
       models.Basket: 233b8ef2ee7b59a5
@@ -38,7 +38,7 @@ components:
     files:
       swift/Sources/PricingDemo/State/CheckoutState.swift: 794ed471602a7389
   view.CheckoutView:
-    spec: 6aec5f2d4991e1e5
+    spec: 2aed57966c726fa4
     interface: 6789fd2993cbcde5
     deps:
       state.Checkout: c3d6393dd1a4caf5

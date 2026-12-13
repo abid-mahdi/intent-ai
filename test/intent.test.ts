@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { build, check, judgeTestRun, makePlan, type Generate, type Test } from "../src/build.js";
+import { build, check, judgeTestRun, makePlan, specHash, type Generate, type Test } from "../src/build.js";
 import { loadProject } from "../src/spec.js";
 import { tests as testFiles } from "../src/swift.js";
 
@@ -192,4 +192,23 @@ test("refuses to write or delete through a symlink", async () => {
     symlinkSync(outside, join(root, "swift/Sources/Demo/Logic"));
     await assert.rejects(build(loadProject(root), { generate: generator(), test: passing }), /symlink/);
     assert.deepEqual(readdirSync(outside), []);
+});
+
+test("key order alone is not a spec change, but parameter order is", async () => {
+    const [logic] = loadProject(fixture()).components;
+    const reordered = { ...logic!, spec: Object.fromEntries(Object.entries(logic!.spec).reverse()) } as typeof logic;
+    assert.equal(specHash(reordered!), specHash(logic!));
+
+    const screen = (states: string) => `view: CartView\nstates:\n${states}`;
+    const [empty, full] = ["  empty: { shows: [note] }\n", "  full: { shows: [list] }\n"];
+    const root = fixture({ "spec/screens/CartView.yaml": screen(empty + full) });
+    await build(loadProject(root), { generate: generator(), test: passing });
+    write(root, "spec/screens/CartView.yaml", screen(full + empty));
+    assert.equal(makePlan(loadProject(root)).upToDate, true);
+
+    const two = (inputs: string) => `logic: Sum\noperations:\n  add:\n    input: ${inputs}\n    output: Int\n    cases: [{ in: [1, 1], out: 2 }]\n`;
+    write(root, "spec/logic/Sum.yaml", two("{ a: Int, b: Int }"));
+    await build(loadProject(root), { generate: generator(), test: passing });
+    write(root, "spec/logic/Sum.yaml", two("{ b: Int, a: Int }"));
+    assert.deepEqual(makePlan(loadProject(root)).steps.filter((s) => s.reason).map((s) => s.component.id), ["logic.Sum"]);
 });

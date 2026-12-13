@@ -97,6 +97,16 @@ function surface(c: Component): unknown {
     return c.name;
 }
 
+function canonical(_: string, value: unknown): unknown {
+    if (value instanceof Num) return { num: value.raw };
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+/** Key order means nothing, except where it reaches generated Swift. `surface` keeps that order. */
+export const specHash = (component: Component): string =>
+    hash(JSON.stringify(component.spec, canonical) + JSON.stringify(surface(component)));
+
 /** A symlink on the way to a generated file could send writes and deletes outside the project. */
 function refuseSymlink(root: string, path: string): void {
     let current = root;
@@ -141,7 +151,7 @@ export function makePlan(project: Project) {
 
     const steps = components.map((component) => {
         const previous = lock.components[component.id];
-        const spec = hash(JSON.stringify(component.spec, (_, v: unknown) => (v instanceof Num ? { num: v.raw } : v)));
+        const spec = specHash(component);
         const interfaceHash = interfaces.get(component.id)!;
         const deps = Object.fromEntries(component.uses.map((id) => [id, interfaces.get(id)!]));
         const written = mechanical(project, component);
