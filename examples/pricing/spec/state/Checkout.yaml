@@ -1,9 +1,10 @@
 state: Checkout
-uses: [models.Basket, logic.Pricing]
+uses: [models.Basket, logic.Pricing, services.PaymentGateway]
 fields:
   basket: Basket
   total: Decimal
   isPaying: Bool
+  receipt: UUID?
 actions:
   add:
     input: { item: Item }
@@ -11,4 +12,7 @@ actions:
       - append the item to the basket and recalculate total with Pricing.basketTotal
   pay:
     rules:
-      - do nothing when the basket is empty, otherwise set isPaying to true
+      - do nothing when the basket is empty or a payment is in progress
+      - set isPaying to true, then charge the total
+      - on success store the returned id in receipt
+      - set isPaying to false when the charge finishes, whether or not it succeeded

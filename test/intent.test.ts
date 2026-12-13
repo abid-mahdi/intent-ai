@@ -242,3 +242,63 @@ test("test helpers in generated code never force unwrap", () => {
     const support = scaffold(loadProject(fixture())).get("swift/Tests/DemoTests/Support.swift")!;
     assert.doesNotMatch(support, /try!|\)!/);
 });
+
+const greeter = `service: Greeter
+operations:
+  greet:
+    input: { name: String }
+    output: String
+    errors: [Offline]
+  forget: {}
+`;
+const withService = {
+    "spec/services/Greeter.yaml": greeter,
+    "spec/state/Cart.yaml": state.replace("[logic.Pricing]", "[logic.Pricing, services.Greeter]"),
+};
+
+test("writes a service protocol and error type without a model", async () => {
+    const root = fixture(withService);
+    const calls: string[] = [];
+    await build(loadProject(root), { generate: generator(calls), test: passing });
+    assert.equal(calls.length, 2);
+    const protocol = readFileSync(join(root, "swift/Sources/Demo/Services/Greeter.swift"), "utf8");
+    assert.match(protocol, /public protocol Greeter: Sendable \{/);
+    assert.match(protocol, /func greet\(name: String\) async throws -> String\n {4}func forget\(\) async throws\n/);
+    assert.match(readFileSync(join(root, "swift/Sources/Demo/Services/GreeterError.swift"), "utf8"), /public enum GreeterError: Error, Equatable, Sendable/);
+});
+
+test("view models receive services through init, and a changed service rebuilds them", async () => {
+    const root = fixture(withService);
+    const prompts: string[] = [];
+    const generate: Generate = async (request) => {
+        prompts.push(request.prompt);
+        await generator()(request);
+    };
+    await build(loadProject(root), { generate, test: passing });
+    assert.match(prompts.at(-1)!, /public init takes `greeter: any Greeter`/);
+    write(root, "spec/services/Greeter.yaml", greeter.replace("output: String", "output: Int"));
+    assert.deepEqual(makePlan(loadProject(root)).steps.filter((s) => s.reason).map((s) => s.component.id), ["state.Cart"]);
+});
+
+test("keeps services between models and view models", () => {
+    const uses = (file: string, content: string) => problems({ ...withService, [file]: content });
+    assert.match(uses("spec/logic/Pricing.yaml", `${pricing}uses: [services.Greeter]\n`), /cannot use services\.Greeter/);
+    assert.match(uses("spec/services/Greeter.yaml", `${greeter}uses: [logic.Pricing]\n`), /cannot use logic\.Pricing/);
+    assert.match(uses("spec/screens/CartView.yaml", "view: CartView\nuses: [services.Greeter]\nstates: {}\n"), /cannot use services\.Greeter/);
+});
+
+test("carries Data, Date and UUID from cases into tests", () => {
+    const stamp = `logic: Stamp
+operations:
+  later:
+    input: { id: UUID, at: Date, blob: Data }
+    output: Date
+    cases:
+      - { in: [6F9619FF-8B86-D011-B42D-00C04FC964FF, "2026-01-31T23:30:00-05:00", aGk=], out: 2026-02-01T04:30:00Z }
+`;
+    const project = loadProject(fixture({ "spec/logic/Stamp.yaml": stamp }));
+    const source = [...testFiles(project, project.components.find((c) => c.name === "Stamp")!).values()][0]!;
+    assert.match(source, /uuid\("6F9619FF[^"]*"\), at: date\("2026-01-31T23:30:00-05:00"\), blob: data\("aGk="\)/);
+    assert.match(source, /date\("2026-02-01T04:30:00Z"\)/);
+    assert.match(problems({ "spec/logic/Stamp.yaml": stamp.replace("aGk=", '"not base64!"') }), /blob/);
+});

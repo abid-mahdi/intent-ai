@@ -42,12 +42,14 @@ public struct CheckoutView: View {
                         .accessibilityIdentifier("spinner")
                 }
 
-                Button("Pay") { checkout.pay() }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                    .disabled(checkout.isPaying)
-                    .accessibilityIdentifier("payButton")
+                Button("Pay") {
+                    Task { await checkout.pay() }
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .disabled(checkout.isPaying)
+                .accessibilityIdentifier("payButton")
             }
         }
         .padding()

@@ -5,11 +5,15 @@ import Observation
     public var basket: Basket
     public var total: Decimal
     public var isPaying: Bool
+    public var receipt: UUID?
+    private let paymentGateway: any PaymentGateway
 
-    public init(basket: Basket = Basket(items: []), total: Decimal = 0, isPaying: Bool = false) {
+    public init(paymentGateway: any PaymentGateway, basket: Basket = Basket(items: []), total: Decimal = 0, isPaying: Bool = false, receipt: UUID? = nil) {
+        self.paymentGateway = paymentGateway
         self.basket = basket
         self.total = total
         self.isPaying = isPaying
+        self.receipt = receipt
     }
 
     public func add(item: Item) {
@@ -18,8 +22,14 @@ import Observation
         total = (try? Pricing.basketTotal(basket: basket)) ?? total
     }
 
-    public func pay() {
-        guard !basket.items.isEmpty else { return }
+    public func pay() async {
+        guard !basket.items.isEmpty, !isPaying else { return }
         isPaying = true
+        defer { isPaying = false }
+        do {
+            receipt = try await paymentGateway.charge(amount: total)
+        } catch {
+            // The spec defines no failure state; the receipt stays unchanged.
+        }
     }
 }

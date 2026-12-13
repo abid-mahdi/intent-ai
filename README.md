@@ -12,6 +12,8 @@ let expected: Decimal = dec("5.03")
 #expect(actual == expected)
 ```
 
+A `service` spec (storage, camera, network) becomes a Swift protocol that your app implements and view models receive.
+
 ## Quick start
 Needs Node 22+, Swift 6 and a signed-in [Claude Code](https://claude.com/claude-code).
 
@@ -26,5 +28,5 @@ Needs Node 22+, Swift 6 and a signed-in [Claude Code](https://claude.com/claude-
 - [ponytail](https://github.com/DietrichGebert/ponytail) and [i-have-adhd](https://github.com/ayghri/i-have-adhd): least code, action-first output
 
 ## Honest state
-MVP, Swift only; view models and views are compile-checked, not tested. No license yet.
+MVP, Swift only. Logic is tested; view models and views are compile-checked. No license yet.
 Tests only prove listed cases, and only git review catches code and lock edited together.

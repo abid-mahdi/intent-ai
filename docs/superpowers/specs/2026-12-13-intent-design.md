@@ -2,12 +2,22 @@
 
 ## Spec
 
-`intent.yaml` (app, model) and `spec/{models,logic,state,screens}/Name.yaml`.
+`intent.yaml` (app, model) and `spec/{models,logic,services,state,screens}/Name.yaml`.
 
 1. No unknown keys or YAML aliases.
-2. `uses` points downwards (models may use models), without cycles.
-3. Types: String, Int, Decimal, Bool, Date, UUID, `List<T>`, `T?`, models.
+2. `uses` points downwards, without cycles: screens → state → logic or services → models. Screens may also use logic. Models may use models.
+3. Types: String, Int, Decimal, Bool, Date, UUID, Data, `List<T>`, `T?`, models. In cases, Data is base64 and Date is like `2026-01-31T09:00:00Z`.
 4. Cases are type-checked and must not contradict. Decimals stay exact.
+
+## Services and hand-written code
+
+A service is what the app must do itself: storage, camera, network. The tool writes a `Sendable` protocol with `async throws` methods and an error enum; no model is involved. An operation without `output` returns nothing.
+
+View models take each service they use in `init`, so the app passes in its own implementation.
+
+Models are `Codable`, `Hashable`, `Sendable` structs with public inits. SwiftData classes belong to the app and need different names, such as `ItemRecord`, with mapping in the service.
+
+Dates are instants. Generated logic is told to use a UTC Gregorian calendar, so pass local calendar days in as inputs.
 
 ## Build
 
@@ -22,6 +32,7 @@ Regenerate when a component is new, its spec or a dependency's interface changes
 ## Limits
 
 - Not built: Scala, OpenAPI, screenshot approval, random-input and UI tests.
+- View models are compile-checked only. To test them: emit a recording fake per service, and add state cases (starting fields, stubbed results, action, expected fields and calls) that become async tests. Roughly 150 lines in the tool: schema, type checks, fake and test emitters.
 - Generated code runs unsandboxed in the tests, and hostile code could forge the report.
 - Only the prompt stops the model special-casing cases it can see.
 - Views compile for macOS, not iOS. No third-party dependencies.

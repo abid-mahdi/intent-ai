@@ -3,8 +3,16 @@ import { join } from "node:path";
 import { parseDocument, visit } from "yaml";
 import { z } from "zod";
 
-const layers = ["models", "logic", "state", "screens"] as const;
-const prefixes = { models: "model", logic: "logic", state: "state", screens: "view" } as const;
+const layers = ["models", "logic", "services", "state", "screens"] as const;
+type Layer = (typeof layers)[number];
+const prefixes = { models: "model", logic: "logic", services: "service", state: "state", screens: "view" } as const;
+const mayUse: Record<Layer, Layer[]> = {
+    models: ["models"],
+    logic: ["models"],
+    services: ["models"],
+    state: ["models", "logic", "services"],
+    screens: ["models", "logic", "state"],
+};
 
 /** Numbers keep their source text so Decimals never pass through binary floating point. */
 export class Num {
@@ -54,11 +62,13 @@ const operation = z.strictObject({
     rules: strings,
     cases: z.array(testCase).min(1),
 });
+const serviceOperation = z.strictObject({ input, output: z.string().optional(), errors: z.array(typeName).default([]) });
 const schemas = {
     models: z
         .strictObject({ ...common, model: typeName, fields: parameters.optional(), values: z.array(name).min(1).optional() })
         .refine((spec) => !spec.fields !== !spec.values, "needs exactly one of fields or values"),
     logic: z.strictObject({ ...common, logic: typeName, operations: z.record(name, operation) }),
+    services: z.strictObject({ ...common, service: typeName, operations: z.record(name, serviceOperation) }),
     state: z.strictObject({
         ...common,
         state: typeName,
@@ -81,7 +91,6 @@ const projectSchema = z.strictObject({
 });
 
 export type ModelSpec = z.infer<typeof schemas.models>;
-export type LogicSpec = z.infer<typeof schemas.logic>;
 export type Component = { id: string; name: string; uses: string[]; text: string } & {
     [L in keyof typeof schemas]: { layer: L; spec: z.infer<(typeof schemas)[L]> };
 }[keyof typeof schemas];
@@ -94,6 +103,7 @@ const scalars: Record<string, z.ZodType> = {
     Bool: z.boolean(),
     Int: numberLike(/^-?\d+$/, "expected a whole number"),
     Decimal: numberLike(/^-?\d+(\.\d+)?$/, "expected a plain decimal number"),
+    Data: z.base64(),
     UUID: z.guid(),
     Date: z.iso.datetime({ offset: true, precision: 0 }),
 };
@@ -165,14 +175,17 @@ function readComponents(root: string, problems: string[]): Component[] {
     });
 }
 
-export const errorNames = (spec: LogicSpec): string[] => [...new Set(Object.values(spec.operations).flatMap((o) => o.errors))];
+export const errorNames = (component: Component): string[] =>
+    component.layer === "logic" || component.layer === "services"
+        ? [...new Set(Object.values(component.spec.operations).flatMap((o) => o.errors))]
+        : [];
 export const declaredName = (c: Component): string => (c.layer === "state" ? `${c.name}State` : c.name);
 
 function checkNames(components: Component[], problems: string[]): void {
     const owners = new Map<string, string>();
     for (const component of components) {
         const declared = [declaredName(component)];
-        if (component.layer === "logic" && errorNames(component.spec).length) declared.push(`${component.name}Error`);
+        if (errorNames(component).length) declared.push(`${component.name}Error`);
         for (const each of declared) {
             const owner = owners.get(each);
             if (owner) problems.push(`${component.id}: the name ${each} is already taken by ${owner}`);
@@ -198,8 +211,7 @@ function link(components: Component[], problems: string[]): Component[] {
                 problems.push(`${component.id}: uses "${id}", which does not exist`);
                 continue;
             }
-            const sideways = component.layer === "models" && target.layer === "models";
-            if (!sideways && layers.indexOf(target.layer) >= layers.indexOf(component.layer)) {
+            if (!mayUse[component.layer].includes(target.layer)) {
                 problems.push(`${component.id}: cannot use ${id}; links only point downwards`);
             }
             add(target);
@@ -214,6 +226,9 @@ function typesUsed(component: Component): string[] {
     if (component.layer === "models") return Object.values(component.spec.fields ?? {});
     if (component.layer === "logic") return Object.values(component.spec.operations).flatMap((o) => [...Object.values(o.input), o.output]);
     if (component.layer === "screens") return [];
+    if (component.layer === "services") {
+        return Object.values(component.spec.operations).flatMap((o) => [...Object.values(o.input), ...(o.output ? [o.output] : [])]);
+    }
     const { fields, actions } = component.spec;
     return [fields, ...Object.values(actions).map((a) => a.input)].flatMap((p) => Object.values(p));
 }

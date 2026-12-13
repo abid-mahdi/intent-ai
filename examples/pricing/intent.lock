@@ -3,7 +3,7 @@ version: 1
 scaffold:
   swift/Package.swift: 309b0e294bc0af78
   swift/Sources/PricingDemo/Module.swift: 8ad9e534f78816a5
-  swift/Tests/PricingDemoTests/Support.swift: ce3bad0eacf38e6c
+  swift/Tests/PricingDemoTests/Support.swift: 47b663b03dd24276
 components:
   models.Item:
     spec: 09025851a6a194f2
@@ -28,20 +28,28 @@ components:
       swift/Sources/PricingDemo/Logic/PricingError.swift: 998a709b1fa60aaa
       swift/Tests/PricingDemoTests/PricingTests.swift: 9ccc5a09d7a41a86
       swift/Sources/PricingDemo/Logic/Pricing.swift: ee04f20e365ebeaa
+  services.PaymentGateway:
+    spec: af1aa5ad482f3c2d
+    interface: 436cb037ebc28970
+    deps: {}
+    files:
+      swift/Sources/PricingDemo/Services/PaymentGateway.swift: 795ac7e18a763734
+      swift/Sources/PricingDemo/Services/PaymentGatewayError.swift: b5bb73bfaf7a06e5
   state.Checkout:
-    spec: 132e08e7f8a838dd
-    interface: c3d6393dd1a4caf5
+    spec: 988d88d30d8f01e0
+    interface: b345cf4cb2af0a92
     deps:
       models.Basket: 233b8ef2ee7b59a5
       logic.Pricing: aaee3d6833bb146b
+      services.PaymentGateway: 436cb037ebc28970
     model: claude-sonnet-5-5
     files:
-      swift/Sources/PricingDemo/State/CheckoutState.swift: 794ed471602a7389
+      swift/Sources/PricingDemo/State/CheckoutState.swift: 143517d68a06edb7
   view.CheckoutView:
     spec: 2aed57966c726fa4
-    interface: 6789fd2993cbcde5
+    interface: fc5ebc4aeb4e2709
     deps:
-      state.Checkout: c3d6393dd1a4caf5
+      state.Checkout: b345cf4cb2af0a92
     model: claude-sonnet-5-5
     files:
-      swift/Sources/PricingDemo/Screens/CheckoutView.swift: 51edfea84ef39d5a
+      swift/Sources/PricingDemo/Screens/CheckoutView.swift: bcd4ca2398064046

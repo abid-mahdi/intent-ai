@@ -13,6 +13,11 @@ func uuid(_ text: String) -> UUID {
     return value
 }
 
+func data(_ text: String) -> Data {
+    guard let value = Data(base64Encoded: text) else { fatalError("not base64: \(text)") }
+    return value
+}
+
 func date(_ text: String) -> Date {
     guard let value = try? Date(text, strategy: .iso8601) else { fatalError("not a date: \(text)") }
     return value
