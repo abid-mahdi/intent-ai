@@ -3,15 +3,15 @@ import { join } from "node:path";
 import { parseDocument, visit } from "yaml";
 import { z } from "zod";
 
-export const layers = ["models", "logic", "state", "screens"] as const;
-const primitives = ["String", "Int", "Decimal", "Bool", "Date", "UUID"];
+const layers = ["models", "logic", "state", "screens"] as const;
+const prefixes = { models: "model", logic: "logic", state: "state", screens: "view" } as const;
 
 /** Numbers keep their source text so Decimals never pass through binary floating point. */
 export class Num {
     constructor(readonly raw: string) {}
 }
 
-export function parseYaml(text: string): unknown {
+function parseYaml(text: string): unknown {
     const document = parseDocument(text);
     const problem = document.errors[0] ?? document.warnings[0];
     if (problem) throw new Error(problem.message);
@@ -26,58 +26,49 @@ export function parseYaml(text: string): unknown {
     return document.toJS();
 }
 
-const reserved = new Set(
-    ("Any Array Bool Character Codable Data Date Decimal Dictionary Double Element Equatable Error Float Hashable Int " +
-        "Never Observable Optional Result Self Sendable Set String Task Type UUID View Void as associatedtype await break " +
-        "case catch class continue default defer deinit do else enum extension fallthrough false fileprivate for func guard " +
-        "if import in init inout internal is let nil operator precedencegroup private protocol public repeat rethrows " +
-        "return self static struct subscript super switch throw throws true try typealias var where while").split(" "),
-);
-const name = z
-    .string()
-    .regex(/^[A-Za-z][A-Za-z0-9]*$/, "must be letters and digits")
-    .refine((value) => !reserved.has(value), "is a reserved word");
+// Names become Swift identifiers and file paths. The Swift compiler rejects reserved words and clashes.
+const name = z.string().regex(/^[A-Za-z][A-Za-z0-9]*$/, "must be letters and digits");
 const typeName = name.regex(/^[A-Z]/, "must start with a capital");
 const text = z.string().optional();
-const list = z.array(z.string()).default([]);
+const strings = z.array(z.string()).default([]);
 const names = z.array(name).default([]);
 const parameters = z.record(name, z.string());
-
-const operationSchema = z.strictObject({
-    input: parameters.default({}),
+const input = parameters.default({});
+const common = { uses: strings, notes: text };
+const testCase = z
+    .strictObject({ name: text, in: z.array(z.unknown()), out: z.unknown().optional(), error: typeName.optional() })
+    .refine((c) => (c.out === undefined) !== (c.error === undefined), "needs exactly one of out or error");
+const operation = z.strictObject({
+    input,
     output: z.string(),
     errors: z.array(typeName).default([]),
-    rules: list,
-    cases: z
-        .array(z.strictObject({ name: text, in: z.array(z.unknown()), out: z.unknown().optional(), error: typeName.optional() }))
-        .min(1),
+    rules: strings,
+    cases: z.array(testCase).min(1),
 });
 const schemas = {
     models: z
-        .strictObject({ model: typeName, uses: list, fields: parameters.optional(), values: z.array(name).min(1).optional(), notes: text })
+        .strictObject({ ...common, model: typeName, fields: parameters.optional(), values: z.array(name).min(1).optional() })
         .refine((spec) => !spec.fields !== !spec.values, "needs exactly one of fields or values"),
-    logic: z.strictObject({ logic: typeName, uses: list, operations: z.record(name, operationSchema), notes: text }),
+    logic: z.strictObject({ ...common, logic: typeName, operations: z.record(name, operation) }),
     state: z.strictObject({
+        ...common,
         state: typeName,
-        uses: list,
         fields: parameters,
-        actions: z.record(name, z.strictObject({ input: parameters.default({}), rules: list })).default({}),
-        notes: text,
+        actions: z.record(name, z.strictObject({ input, rules: strings })).default({}),
     }),
     screens: z.strictObject({
+        ...common,
         view: typeName,
-        uses: list,
         states: z.record(name, z.strictObject({ shows: names, hides: names, disabled: names })),
         actions: z.array(z.strictObject({ tap: name, from: name, to: name })).default([]),
         layout: text,
         style: text,
-        notes: text,
     }),
 };
 const projectSchema = z.strictObject({
     intent: z.literal("0.1"),
     app: typeName,
-    targets: z.strictObject({ swift: z.strictObject({ model: z.string().min(1), builds: z.array(z.enum(layers)).min(1) }) }),
+    targets: z.strictObject({ swift: z.strictObject({ model: z.string().min(1) }) }),
 });
 
 export type ModelSpec = z.infer<typeof schemas.models>;
@@ -89,40 +80,40 @@ export type Project = { root: string; config: z.infer<typeof projectSchema>; com
 
 export type Type = { kind: "primitive" | "model"; name: string } | { kind: "list"; of: Type } | { kind: "optional"; of: Type };
 
+const scalars: Record<string, z.ZodType> = {
+    String: z.string(),
+    Bool: z.boolean(),
+    Int: numberLike(/^-?\d+$/, "expected a whole number"),
+    Decimal: numberLike(/^-?\d+(\.\d+)?$/, "expected a plain decimal number"),
+    UUID: z.guid(),
+    Date: z.iso.datetime({ offset: true, precision: 0 }),
+};
+
+function numberLike(pattern: RegExp, message: string) {
+    return z.custom<Num>((value) => value instanceof Num && pattern.test(value.raw), message);
+}
+
 export function parseType(source: string): Type {
     if (source.endsWith("?") && !source.endsWith("??")) return { kind: "optional", of: parseType(source.slice(0, -1)) };
     const element = /^List<(.+)>$/.exec(source)?.[1];
     if (element) return { kind: "list", of: parseType(element) };
-    if (primitives.includes(source)) return { kind: "primitive", name: source };
+    if (source in scalars) return { kind: "primitive", name: source };
     if (/^[A-Z][A-Za-z0-9]*$/.test(source)) return { kind: "model", name: source };
     throw new Error(`unknown type "${source}"`);
 }
-
-const numberLike = (pattern: RegExp, message: string) =>
-    z.custom<Num>((value) => value instanceof Num && pattern.test(value.raw), message);
 
 /** The zod schema a case value of this type must satisfy. */
 function valueSchema(type: Type, models: Map<string, ModelSpec>): z.ZodType {
     if (type.kind === "optional") return valueSchema(type.of, models).nullable();
     if (type.kind === "list") return z.array(valueSchema(type.of, models));
-    if (type.kind === "model") {
-        const model = models.get(type.name)!;
-        if (model.values) return z.enum(model.values);
-        const fields = Object.entries(model.fields ?? {}).map(([field, source]) => {
-            const schema = valueSchema(parseType(source), models);
-            return [field, source.endsWith("?") ? schema.optional() : schema];
-        });
-        return z.strictObject(Object.fromEntries(fields));
-    }
-    const scalar: Record<string, z.ZodType> = {
-        String: z.string(),
-        Bool: z.boolean(),
-        Int: numberLike(/^-?\d+$/, "expected a whole number"),
-        Decimal: numberLike(/^-?\d+(\.\d+)?$/, "expected a plain decimal number"),
-        UUID: z.guid(),
-        Date: z.iso.datetime({ offset: true, precision: 0 }),
-    };
-    return scalar[type.name]!;
+    if (type.kind === "primitive") return scalars[type.name]!;
+    const model = models.get(type.name)!;
+    if (model.values) return z.enum(model.values);
+    const fields = Object.entries(model.fields ?? {}).map(([field, source]) => {
+        const schema = valueSchema(parseType(source), models);
+        return [field, source.endsWith("?") ? schema.optional() : schema];
+    });
+    return z.strictObject(Object.fromEntries(fields));
 }
 
 /** A numbered list of at most five lines, with the rest counted. */
@@ -133,30 +124,10 @@ export function numbered(items: string[]): string {
 }
 
 const describe = (error: z.ZodError): string =>
-    error.issues
-        .map((i) => [i.path.join("."), i.code === "invalid_key" ? i.issues[0]?.message : i.message].filter(Boolean).join(": "))
-        .join("; ");
+    error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");
 
 function fail(problems: string[]): void {
-    if (problems.length) throw new Error(`Fix ${problems.length} spec error(s):\n${numbered([...new Set(problems)])}`);
-}
-
-export const declaredName = (component: Component): string =>
-    component.layer === "state" ? `${component.name}State` : component.name;
-
-export const errorNames = (spec: LogicSpec): string[] => [...new Set(Object.values(spec.operations).flatMap((o) => o.errors))];
-
-function typesUsed(component: Component): string[] {
-    switch (component.layer) {
-        case "models":
-            return Object.values(component.spec.fields ?? {});
-        case "logic":
-            return Object.values(component.spec.operations).flatMap((o) => [...Object.values(o.input), o.output]);
-        case "state":
-            return [component.spec.fields, ...Object.values(component.spec.actions).map((a) => a.input)].flatMap((p) => Object.values(p));
-        case "screens":
-            return [];
-    }
+    if (problems.length) throw new Error(`Fix ${problems.length} spec error(s):\n${numbered(problems)}`);
 }
 
 function readComponents(root: string, problems: string[]): Component[] {
@@ -167,48 +138,27 @@ function readComponents(root: string, problems: string[]): Component[] {
     }
     return layers.flatMap((layer) => {
         const folder = join(specRoot, layer);
-        if (!existsSync(folder)) return [];
-        return readdirSync(folder)
-            .filter((file) => !file.startsWith("."))
-            .sort()
-            .flatMap((file): Component[] => {
-                const path = `spec/${layer}/${file}`;
-                try {
-                    const source = readFileSync(join(folder, file), "utf8");
-                    const parsed = schemas[layer].safeParse(parseYaml(source));
-                    if (!parsed.success) throw new Error(describe(parsed.error));
-                    const spec = parsed.data as Record<string, unknown>;
-                    const key = layer === "screens" ? "view" : layer === "models" ? "model" : layer;
-                    const declared = spec[key] as string;
-                    if (`${declared}.yaml` !== file) throw new Error(`file name must be ${declared}.yaml`);
-                    const id = `${layer === "screens" ? "view" : layer}.${declared}`;
-                    return [{ id, name: declared, layer, spec: parsed.data, uses: parsed.data.uses, text: source } as Component];
-                } catch (error) {
-                    problems.push(`${path}: ${(error as Error).message}`);
-                    return [];
-                }
-            });
+        const files = existsSync(folder) ? readdirSync(folder).filter((file) => !file.startsWith(".")) : [];
+        return files.sort().flatMap((file): Component[] => {
+            try {
+                const source = readFileSync(join(folder, file), "utf8");
+                const parsed = schemas[layer].safeParse(parseYaml(source));
+                if (!parsed.success) throw new Error(describe(parsed.error));
+                const declared = (parsed.data as Record<string, unknown>)[prefixes[layer]] as string;
+                if (`${declared}.yaml` !== file) throw new Error(`file name must be ${declared}.yaml`);
+                const id = `${layer === "screens" ? "view" : layer}.${declared}`;
+                return [{ id, name: declared, layer, spec: parsed.data, uses: parsed.data.uses, text: source } as Component];
+            } catch (error) {
+                problems.push(`spec/${layer}/${file}: ${(error as Error).message}`);
+                return [];
+            }
+        });
     });
 }
 
 /** Checks links and returns the components ordered so each comes after the ones it uses. */
 function link(components: Component[], problems: string[]): Component[] {
     const byId = new Map(components.map((c) => [c.id, c]));
-    const taken = new Set<string>();
-    for (const component of components) {
-        const declared = [declaredName(component)];
-        if (component.layer === "logic" && errorNames(component.spec).length) declared.push(`${component.name}Error`);
-        for (const each of declared) {
-            if (taken.has(each)) problems.push(`${component.id}: the name ${each} is already taken`);
-            taken.add(each);
-        }
-        for (const id of component.uses) {
-            const target = byId.get(id);
-            if (!target) problems.push(`${component.id}: uses "${id}", which does not exist`);
-            else if (layers.indexOf(target.layer) >= layers.indexOf(component.layer) && !(component.layer === "models" && target.layer === "models"))
-                problems.push(`${component.id}: cannot use ${id}; links only point downwards`);
-        }
-    }
     const ordered = new Set<Component>();
     const visiting = new Set<Component>();
     const add = (component: Component): void => {
@@ -220,7 +170,15 @@ function link(components: Component[], problems: string[]): Component[] {
         visiting.add(component);
         for (const id of component.uses) {
             const target = byId.get(id);
-            if (target) add(target);
+            if (!target) {
+                problems.push(`${component.id}: uses "${id}", which does not exist`);
+                continue;
+            }
+            const sideways = component.layer === "models" && target.layer === "models";
+            if (!sideways && layers.indexOf(target.layer) >= layers.indexOf(component.layer)) {
+                problems.push(`${component.id}: cannot use ${id}; links only point downwards`);
+            }
+            add(target);
         }
         ordered.add(component);
     };
@@ -228,22 +186,25 @@ function link(components: Component[], problems: string[]): Component[] {
     return [...ordered];
 }
 
-/** Every type a component names must be listed in uses, directly or through another model. */
+function typesUsed(component: Component): string[] {
+    if (component.layer === "models") return Object.values(component.spec.fields ?? {});
+    if (component.layer === "logic") return Object.values(component.spec.operations).flatMap((o) => [...Object.values(o.input), o.output]);
+    if (component.layer === "screens") return [];
+    const { fields, actions } = component.spec;
+    return [fields, ...Object.values(actions).map((a) => a.input)].flatMap((p) => Object.values(p));
+}
+
+/** Every model a component names must be in uses, directly or through another model: rebuilds depend on it. */
 function checkTypes(component: Component, models: Map<string, ModelSpec>, problems: string[]): void {
-    const visible = new Set<string>();
-    const see = (id: string): void => {
-        const model = id.replace(/^models\./, "");
-        if (model === id || visible.has(model)) return;
-        visible.add(model);
-        models.get(model)?.uses.forEach(see);
-    };
-    component.uses.forEach(see);
+    const visible = new Set(component.uses);
+    for (const id of visible) models.get(id.replace("models.", ""))?.uses.forEach((each) => visible.add(each));
     for (const source of typesUsed(component)) {
         try {
             let type = parseType(source);
             while ("of" in type) type = type.of;
-            if (type.kind === "model" && !(models.has(type.name) && visible.has(type.name)))
+            if (type.kind === "model" && !(models.has(type.name) && visible.has(`models.${type.name}`))) {
                 problems.push(`${component.id}: add models.${type.name} to uses, and check it exists`);
+            }
         } catch (error) {
             problems.push(`${component.id}: ${(error as Error).message}`);
         }
@@ -252,24 +213,17 @@ function checkTypes(component: Component, models: Map<string, ModelSpec>, proble
 
 function checkBehaviour(component: Component, models: Map<string, ModelSpec>, problems: string[]): void {
     if (component.layer === "logic") {
-        for (const [operationName, operation] of Object.entries(component.spec.operations)) {
-            const inputs = z.tuple(Object.values(operation.input).map((s) => valueSchema(parseType(s), models)) as [z.ZodType]);
-            const output = valueSchema(parseType(operation.output), models);
+        for (const [operationName, { input, output, errors, cases }] of Object.entries(component.spec.operations)) {
+            const inputs = z.tuple(Object.values(input).map((s) => valueSchema(parseType(s), models)) as [z.ZodType]);
+            const result = valueSchema(parseType(output), models);
             const expectations = new Map<string, string>();
-            operation.cases.forEach((testCase, index) => {
+            cases.forEach((each, index) => {
                 const label = `${component.id}: ${operationName} case ${index + 1}`;
-                const given = inputs.safeParse(testCase.in);
-                if (!given.success) problems.push(`${label}: ${describe(given.error)}`);
-                if ((testCase.out === undefined) === (testCase.error === undefined)) {
-                    problems.push(`${label}: needs exactly one of out or error`);
-                } else if (testCase.error !== undefined) {
-                    if (!operation.errors.includes(testCase.error)) problems.push(`${label}: ${testCase.error} is not listed in errors`);
-                } else {
-                    const result = output.safeParse(testCase.out);
-                    if (!result.success) problems.push(`${label}: out: ${describe(result.error)}`);
-                }
-                const key = JSON.stringify(testCase.in);
-                const expected = JSON.stringify([testCase.out, testCase.error]);
+                const checks = [inputs.safeParse(each.in), each.error ? undefined : result.safeParse(each.out)];
+                for (const check of checks) if (check && !check.success) problems.push(`${label}: ${describe(check.error)}`);
+                if (each.error && !errors.includes(each.error)) problems.push(`${label}: ${each.error} is not listed in errors`);
+                const key = JSON.stringify(each.in);
+                const expected = JSON.stringify([each.out, each.error]);
                 if ((expectations.get(key) ?? expected) !== expected) problems.push(`${label}: contradicts an earlier case`);
                 expectations.set(key, expected);
             });
@@ -297,13 +251,6 @@ export function loadProject(root: string): Project {
     const components = link(readComponents(root, problems), problems);
     const models = new Map(components.flatMap((c) => (c.layer === "models" ? [[c.name, c.spec] as const] : [])));
     components.forEach((c) => checkTypes(c, models, problems));
-    const built = new Set<string>(config.data.targets.swift.builds);
-    for (const component of components.filter((c) => built.has(c.layer))) {
-        for (const id of component.uses) {
-            const layer = components.find((c) => c.id === id)?.layer;
-            if (layer && !built.has(layer)) problems.push(`intent.yaml: add ${layer} to builds, ${component.id} uses it`);
-        }
-    }
     fail(problems);
     components.forEach((c) => checkBehaviour(c, models, problems));
     fail(problems);

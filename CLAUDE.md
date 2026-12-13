@@ -1,9 +1,9 @@
 # Intent
 
-TypeScript CLI that compiles YAML specs into tested Swift. Design: `docs/superpowers/specs/`.
+YAML specs to tested Swift. Design: `docs/superpowers/specs/`. Public repo: nothing personal.
 
-- Test: `npm test` (Node 22). Confirm a nonzero test count.
-- Real build (uses Claude): `node dist/src/cli.js build examples/pricing`
-- Least code that works. Output: action first, numbered, max 5 items.
-- Keep: validation, save-nothing-on-failure, hand-edit protection. Public repo: nothing personal.
-- `examples/pricing/swift` and `intent.lock` are generated. Never edit them.
+- Test: `npm test` (Node 22); the count must be nonzero.
+- Real build: `node dist/src/cli.js build examples/pricing`
+- Least code that works. Output: action first, at most 5 items.
+- Keep validation, save-nothing-on-failure and hand-edit protection.
+- Never edit `examples/pricing/swift` or `intent.lock`.

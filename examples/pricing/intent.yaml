@@ -1,4 +1,4 @@
 intent: 0.1
 app: PricingDemo
 targets:
-  swift: { model: claude-sonnet-5-5, builds: [models, logic, state, screens] }
+  swift: { model: claude-sonnet-5-5 }

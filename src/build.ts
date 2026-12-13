@@ -90,16 +90,21 @@ function readLock(project: Project): z.infer<typeof lockSchema> {
 }
 
 /** What other components compile against. Rules, cases and notes are left out. */
-function surface(component: Component): unknown {
-    switch (component.layer) {
-        case "models":
-            return [component.spec.fields, component.spec.values];
-        case "logic":
-            return Object.entries(component.spec.operations).map(([name, o]) => [name, o.input, o.output, o.errors]);
-        case "state":
-            return [component.spec.fields, Object.entries(component.spec.actions).map(([name, a]) => [name, a.input])];
-        case "screens":
-            return [component.name];
+function surface(c: Component): unknown {
+    if (c.layer === "models") return [c.spec.fields, c.spec.values];
+    if (c.layer === "logic") return Object.entries(c.spec.operations).map(([name, o]) => [name, o.input, o.output, o.errors]);
+    if (c.layer === "state") return [c.spec.fields, Object.entries(c.spec.actions).map(([name, a]) => [name, a.input])];
+    return c.name;
+}
+
+/** A symlink on the way to a generated file could send writes and deletes outside the project. */
+function refuseSymlink(root: string, path: string): void {
+    let current = root;
+    for (const part of path.split("/")) {
+        current = join(current, part);
+        if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+            throw new Error(`${path} goes through a symlink.\nNext: remove it`);
+        }
     }
 }
 
@@ -107,19 +112,20 @@ function listFiles(root: string, directory: string): string[] {
     if (!existsSync(join(root, directory))) return [];
     return readdirSync(join(root, directory), { withFileTypes: true }).flatMap((item) => {
         const path = `${directory}/${item.name}`;
+        if (item.isSymbolicLink()) refuseSymlink(root, path);
         if (item.name === ".DS_Store") return [];
         return item.isDirectory() ? listFiles(root, path) : [path];
     });
 }
 
 export function makePlan(project: Project) {
+    for (const path of [...managedDirs(project), "swift/Package.swift", "intent.lock.tmp"]) refuseSymlink(project.root, path);
+    const present = managedDirs(project).flatMap((directory) => listFiles(project.root, directory));
     const lock = readLock(project);
-    const components = project.components.filter((c) => project.config.targets.swift.builds.includes(c.layer));
+    const { components } = project;
 
     const interfaces = new Map<string, string>();
-    for (const c of project.components) {
-        interfaces.set(c.id, hash(JSON.stringify([surface(c), c.uses.map((id) => interfaces.get(id))])));
-    }
+    for (const c of components) interfaces.set(c.id, hash(JSON.stringify([surface(c), c.uses.map((id) => interfaces.get(id))])));
     const base = scaffold(project);
     const stale = [...base].filter(([file, text]) => lock.scaffold[file] !== hash(text)).map(([file]) => file);
     const removed = Object.keys(lock.components).filter((id) => !components.some((c) => c.id === id));
@@ -151,19 +157,18 @@ export function makePlan(project: Project) {
             else if (changed.length) reason = `interface of ${changed.join(", ")} changed`;
             else if (!previous.files[source]) reason = "no code recorded";
         }
-        const testCount =
-            component.layer === "logic" ? Object.values(component.spec.operations).reduce((n, o) => n + o.cases.length, 0) : 0;
+        const operations = component.layer === "logic" ? Object.values(component.spec.operations) : [];
+        const testCount = operations.reduce((total, o) => total + o.cases.length, 0);
         const interfaceChanged = previous?.interface !== interfaceHash;
         return { component, previous, spec, interfaceHash, interfaceChanged, deps, mechanical: written, tests: testFiles, testCount, source, reason };
     });
 
     // Anything in a generated folder, or where the package manifest goes, that intent did not create.
     const known = new Set(recorded.flatMap(([, files]) => Object.keys(files)));
-    const present = managedDirs(project).flatMap((directory) => listFiles(project.root, directory));
     if (existsSync(join(project.root, "swift/Package.swift"))) present.push("swift/Package.swift");
     const unmanaged = present.filter((file) => !known.has(file));
     const upToDate = !stale.length && !removed.length && steps.every((s) => !s.reason);
-    return { lock, scaffold: base, steps, removed, stale, handEdited, unmanaged, upToDate, recorded: [...known] };
+    return { scaffold: base, steps, removed, stale, handEdited, unmanaged, upToDate, recorded: [...known] };
 }
 
 function write(root: string, file: string, text: string): void {
@@ -208,7 +213,6 @@ export async function build(project: Project, options: Options = {}): Promise<bo
         const pending = plan.steps.filter((s) => s.reason);
         for (const [index, step] of pending.entries()) {
             const source = step.source!;
-            const previous = read(join(project.root, source));
             writeAll(staging, step.tests);
             expected += step.testCount;
             let feedback: string[] = [];
@@ -219,7 +223,6 @@ export async function build(project: Project, options: Options = {}): Promise<bo
                 rmSync(sandbox, { recursive: true, force: true });
                 copyPackage(staging, sandbox);
                 let prompt = swiftPrompt(project, step.component);
-                if (previous !== undefined && step.interfaceChanged) prompt += `\nThe previous version:\n${previous}`;
                 if (feedback.length) prompt += `\nLast attempt failed. Fix the code, not the expectations.\n${feedback.join("\n").slice(0, 6000)}`;
                 await generate({ directory: sandbox, model, prompt });
 

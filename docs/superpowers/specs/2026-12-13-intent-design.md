@@ -2,28 +2,26 @@
 
 ## Spec
 
-`intent.yaml` plus `spec/{models,logic,state,screens}/Name.yaml`.
+`intent.yaml` (app, model) and `spec/{models,logic,state,screens}/Name.yaml`.
 
-1. Unknown keys are errors.
-2. `uses` points downwards (models may use models), with no cycles.
+1. No unknown keys or YAML aliases.
+2. `uses` points downwards (models may use models), without cycles.
 3. Types: String, Int, Decimal, Bool, Date, UUID, `List<T>`, `T?`, models.
-4. Cases are type-checked and must not contradict.
-5. Decimals keep their source text end to end.
+4. Cases are type-checked and must not contradict. Decimals stay exact.
 
 ## Build
 
 1. The tool writes the package, models, error enums and tests.
-2. It refuses if generated files were edited or unknown files are in the way.
-3. `claude -p` writes logic, view models and views in a throwaway copy (Read, Write, Edit only; user settings off). Only the requested file is kept.
-4. `swift test`, up to 3 attempts. The xunit report must show every listed case passing.
-5. The project is written only after everything passes.
+2. It refuses hand edits, unknown files, symlinks and lock paths outside generated folders.
+3. `claude -p` writes the rest in a throwaway copy (Read, Write, Edit; user settings off). One file is kept per call.
+4. `swift test`, up to 3 attempts. The xunit report must show every case passing.
+5. Save only if all pass: new files, then deletions, then the lock.
 
-A component is regenerated when it is new, its spec changes, or a dependency's interface changes.
+Regenerate when a component is new, its spec or a dependency's interface changes, or its code is unrecorded.
 
 ## Limits
 
-- Deferred: Scala, OpenAPI, screenshot approval, random-input and UI tests.
-- The model sees the cases; only the prompt stops it special-casing them.
-- Views compile for macOS in `swift test`, not iOS.
-- `Package.swift` is generated, so no third-party dependencies yet.
-- Generated code runs inside the test process, so deliberately hostile code could forge that report.
+- Not built: Scala, OpenAPI, screenshot approval, random-input and UI tests.
+- Generated code runs unsandboxed in the tests, and hostile code could forge the report.
+- Only the prompt stops the model special-casing cases it can see.
+- Views compile for macOS, not iOS. No third-party dependencies.

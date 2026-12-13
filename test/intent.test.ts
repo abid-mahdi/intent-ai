@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -32,7 +32,7 @@ function write(root: string, file: string, content: string): void {
 function fixture(files: Record<string, string> = {}): string {
     const root = mkdtempSync(join(tmpdir(), "intent-test-"));
     const all = {
-        "intent.yaml": "intent: 0.1\napp: Demo\ntargets:\n  swift: { model: m, builds: [models, logic, state, screens] }\n",
+        "intent.yaml": "intent: 0.1\napp: Demo\ntargets:\n  swift: { model: m }\n",
         "spec/logic/Pricing.yaml": pricing,
         "spec/state/Cart.yaml": state,
         ...files,
@@ -177,4 +177,19 @@ test("a failed write removes nothing and keeps the old lock", async () => {
     await assert.rejects(build(loadProject(root), { generate: generator(), test: passing }), /EISDIR/);
     assert.equal(existsSync(join(root, "swift/Sources/Demo/Models/Old.swift")), true);
     assert.equal(readFileSync(join(root, "intent.lock"), "utf8"), lock);
+});
+
+test("refuses to write or delete through a symlink", async () => {
+    const root = fixture();
+    const outside = mkdtempSync(join(tmpdir(), "intent-outside-"));
+    mkdirSync(join(root, "swift/Sources"), { recursive: true });
+    symlinkSync(outside, join(root, "swift/Sources/Demo"));
+    await assert.rejects(build(loadProject(root), { generate: generator(), test: passing }), /symlink/);
+    assert.deepEqual(readdirSync(outside), []);
+
+    rmSync(join(root, "swift/Sources/Demo"));
+    mkdirSync(join(root, "swift/Sources/Demo"));
+    symlinkSync(outside, join(root, "swift/Sources/Demo/Logic"));
+    await assert.rejects(build(loadProject(root), { generate: generator(), test: passing }), /symlink/);
+    assert.deepEqual(readdirSync(outside), []);
 });
