@@ -12,7 +12,7 @@ let expected: Decimal = dec("5.03")
 #expect(actual == expected)
 ```
 
-A `service` spec (storage, camera, network) becomes a Swift protocol that your app implements and view models receive.
+A stopped build resumes where it left off. A `service` spec (storage, camera, network) becomes a Swift protocol that your app implements and view models receive.
 
 ## Quick start
 Needs Node 22+, Swift 6 and a signed-in [Claude Code](https://claude.com/claude-code).

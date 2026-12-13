@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
@@ -16,9 +16,10 @@ const run = (command: string, args: string[], cwd: string, input = ""): Promise<
     new Promise((resolve) => {
         const { CLAUDECODE: _nested, ...env } = process.env;
         const options = { cwd, env, maxBuffer: 32 * 1024 * 1024, timeout: 15 * 60_000 };
-        const child = execFile(command, args, options, (error, stdout, stderr) =>
-            resolve({ ok: !error, output: `${stdout}\n${stderr}\n${error?.message ?? ""}` }),
-        );
+        const child = execFile(command, args, options, (error, stdout, stderr) => {
+            const output = `${stdout}\n${stderr}${error?.killed ? "\nTimed out." : ""}`.trim();
+            resolve({ ok: !error, output: output || `${command} exited with ${error?.code ?? 0}` });
+        });
         child.stdin?.end(input);
     });
 
@@ -37,7 +38,7 @@ const claudeFlags = [
 
 const claude: Generate = async ({ directory, model, prompt }) => {
     const result = await run("claude", ["-p", "--model", model, ...claudeFlags], directory, prompt);
-    if (!result.ok) throw new Error(`claude failed: ${result.output.trim().slice(-2000)}`);
+    if (!result.ok) throw new Error(`claude failed: ${result.output.slice(-2000)}`);
 };
 
 /** Generated code can print anything and exit 0, so only a complete xunit report from the runner counts. */
@@ -147,6 +148,10 @@ export function makePlan(project: Project) {
         }
     }
 
+    // Views and view models are only compile-checked, so their kept code expires when anything below them changes.
+    const lineage = new Map<string, string>();
+    for (const c of components) lineage.set(c.id, hash(JSON.stringify([specHash(c), c.uses.map((id) => lineage.get(id))])));
+
     const steps = components.map((component) => {
         const previous = lock.components[component.id];
         const spec = specHash(component);
@@ -168,7 +173,11 @@ export function makePlan(project: Project) {
         const operations = component.layer === "logic" ? Object.values(component.spec.operations) : [];
         const testCount = operations.reduce((total, o) => total + o.cases.length, 0);
         const interfaceChanged = previous?.interface !== interfaceHash;
-        return { component, previous, spec, interfaceHash, interfaceChanged, deps, mechanical: written, tests: testFiles, testCount, source, reason };
+        const unverified = component.layer === "state" || component.layer === "screens";
+        const cacheKey = hash(
+            JSON.stringify([component.id, spec, deps, project.config.targets.swift.model, unverified && lineage.get(component.id)]),
+        );
+        return { cacheKey, component, previous, spec, interfaceHash, interfaceChanged, deps, mechanical: written, tests: testFiles, testCount, source, reason };
     });
 
     const known = new Set(recorded.flatMap(([, files]) => Object.keys(files)));
@@ -183,6 +192,10 @@ function write(root: string, file: string, text: string): void {
     writeFileSync(join(root, file), text);
 }
 const writeAll = (root: string, files: Files): void => files.forEach((text, file) => write(root, file, text));
+/** Outside the project, so a cloned repository cannot plant code that would be accepted. */
+const cacheFolder = (project: Project): string =>
+    join(process.env.INTENT_CACHE ?? join(homedir(), ".cache/intent"), hash(project.root));
+
 const copyPackage = (from: string, to: string): void =>
     cpSync(from, to, { recursive: true, filter: (path) => !path.endsWith("/.build") });
 
@@ -197,6 +210,7 @@ export async function build(project: Project, options: Options = {}): Promise<bo
     if (plan.upToDate) return false;
     const model = project.config.targets.swift.model;
 
+    const cache = cacheFolder(project);
     const workspace = mkdtempSync(join(tmpdir(), "intent-"));
     try {
         const staging = join(workspace, "staging");
@@ -222,10 +236,27 @@ export async function build(project: Project, options: Options = {}): Promise<bo
             const source = step.source!;
             writeAll(staging, step.tests);
             expected += step.testCount;
+            const label = `Step ${index + 1} of ${pending.length}: ${step.component.id}`;
+
+            const entry = join(cache, `${step.cacheKey}.swift`);
+            const kept = read(entry);
+            if (kept !== undefined) {
+                log(`${label}, reusing code that passed last time`);
+                const before = read(join(staging, source));
+                write(staging, source, kept);
+                if ((await test(staging, expected)).ok) {
+                    sources.set(step.component.id, kept);
+                    continue;
+                }
+                if (before === undefined) rmSync(join(staging, source));
+                else write(staging, source, before);
+                rmSync(entry);
+            }
+
             let feedback: string[] = [];
             let passed = false;
             for (let attempt = 1; attempt <= 3 && !passed; attempt++) {
-                log(`Step ${index + 1} of ${pending.length}: ${step.component.id}, attempt ${attempt} of 3`);
+                log(`${label}, attempt ${attempt} of 3`);
                 const sandbox = join(workspace, "agent");
                 rmSync(sandbox, { recursive: true, force: true });
                 copyPackage(staging, sandbox);
@@ -233,7 +264,9 @@ export async function build(project: Project, options: Options = {}): Promise<bo
                 const current = read(join(project.root, source));
                 if (current !== undefined) prompt += `\nThe current code:\n${current}\nEdit it; change only what the spec now requires.`;
                 if (feedback.length) prompt += `\nLast attempt failed. Fix the code, not the expectations.\n${feedback.join("\n").slice(0, 6000)}`;
-                await generate({ directory: sandbox, model, prompt });
+                await generate({ directory: sandbox, model, prompt }).catch((error: Error) => {
+                    throw new Error(`${error.message}\nNext: run intent build again; components that passed are reused.`);
+                });
 
                 // Only the requested file leaves the sandbox, and only as a regular file.
                 const produced = join(sandbox, source);
@@ -245,11 +278,19 @@ export async function build(project: Project, options: Options = {}): Promise<bo
                 write(staging, source, text);
                 const result = await test(staging, expected);
                 passed = result.ok;
-                if (passed) sources.set(step.component.id, text);
-                else feedback = failureLines(result.output);
+                if (!passed) {
+                    feedback = failureLines(result.output);
+                    continue;
+                }
+                sources.set(step.component.id, text);
+                write(cache, `${step.cacheKey}.tmp`, text);
+                renameSync(join(cache, `${step.cacheKey}.tmp`), entry);
             }
             if (!passed) {
-                throw new Error(`Nothing was saved. ${step.component.id} failed 3 times:\n${numbered(feedback)}\nNext: fix its spec`);
+                throw new Error(
+                    `Nothing was saved. ${step.component.id} failed 3 times:\n${numbered(feedback)}\n` +
+                        `Next: fix its spec. Passed components are reused; delete ${cache} to redo them.`,
+                );
             }
         }
         if (!pending.length) {
@@ -273,6 +314,7 @@ export async function build(project: Project, options: Options = {}): Promise<bo
         const lock = { version: 1, scaffold: hashFiles(plan.scaffold), components: Object.fromEntries(components) };
         write(project.root, "intent.lock.tmp", `# Written by intent. Do not edit.\n${stringify(lock)}`);
         renameSync(join(project.root, "intent.lock.tmp"), join(project.root, "intent.lock"));
+        rmSync(cache, { recursive: true, force: true });
         return true;
     } finally {
         rmSync(workspace, { recursive: true, force: true });

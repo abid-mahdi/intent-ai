@@ -27,6 +27,8 @@ Dates are instants. Generated logic is told to use a UTC Gregorian calendar, so 
 4. `swift test`, up to 3 attempts. The xunit report must show every case passing.
 5. Save only if all pass: new files, then deletions, then the lock.
 
+Code that passed is kept in `~/.cache/intent` until a build succeeds, so a stopped build resumes. It is compiled and tested again before use. View models and views are reused only while everything below them is unchanged.
+
 Regenerate when a component is new, its spec or a dependency's interface changes, or its code is unrecorded.
 
 ## Limits

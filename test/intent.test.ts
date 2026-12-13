@@ -8,6 +8,8 @@ import { build, check, judgeTestRun, makePlan, specHash, type Generate, type Tes
 import { loadProject } from "../src/spec.js";
 import { scaffold, tests as testFiles } from "../src/swift.js";
 
+process.env.INTENT_CACHE = mkdtempSync(join(tmpdir(), "intent-cache-"));
+
 const pricing = `logic: Pricing
 operations:
   half:
@@ -301,4 +303,63 @@ operations:
     assert.match(source, /uuid\("6F9619FF[^"]*"\), at: date\("2026-01-31T23:30:00-05:00"\), blob: data\("aGk="\)/);
     assert.match(source, /date\("2026-02-01T04:30:00Z"\)/);
     assert.match(problems({ "spec/logic/Stamp.yaml": stamp.replace("aGk=", '"not base64!"') }), /blob/);
+});
+
+const failsWith = (file: string, text = ""): Test => async (directory) => {
+    const bad = existsSync(join(directory, file)) && readFileSync(join(directory, file), "utf8").includes(text);
+    return { ok: !bad, output: "error: nope" };
+};
+const view = { "spec/screens/CartView.yaml": "view: CartView\nuses: [state.Cart]\nstates: {}\n" };
+const viewFile = "swift/Sources/Demo/Screens/CartView.swift";
+const stateFile = "swift/Sources/Demo/State/CartState.swift";
+
+test("a failed build keeps passed components for the next run", async () => {
+    const root = fixture(view);
+    await assert.rejects(build(loadProject(root), { generate: generator(), test: failsWith(viewFile) }), /Nothing was saved/);
+    assert.equal(existsSync(join(root, "swift")), false);
+    const calls: string[] = [];
+    await build(loadProject(root), { generate: generator(calls), test: passing });
+    assert.deepEqual(calls, [viewFile]);
+    assert.equal(readFileSync(join(root, logicFile), "utf8"), `// ${logicFile}\n`);
+});
+
+test("a kept component that no longer passes is generated again", async () => {
+    const root = fixture(view);
+    await assert.rejects(build(loadProject(root), { generate: generator(), test: failsWith(viewFile) }));
+    const cache = process.env.INTENT_CACHE!;
+    for (const file of readdirSync(cache, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".swift"))) {
+        writeFileSync(join(cache, file), "tampered");
+    }
+    const calls: string[] = [];
+    await build(loadProject(root), { generate: generator(calls), test: async (directory) => {
+        const results = await Promise.all([logicFile, stateFile].map((f) => failsWith(f, "tampered")(directory, 0)));
+        return results.find((r) => !r.ok) ?? { ok: true, output: "" };
+    } });
+    assert.deepEqual(calls, [logicFile, stateFile, viewFile]);
+    assert.doesNotMatch(readFileSync(join(root, stateFile), "utf8"), /tampered/);
+});
+
+test("kept view models are not reused once a dependency's spec changes", async () => {
+    const root = fixture(view);
+    await assert.rejects(build(loadProject(root), { generate: generator(), test: failsWith(viewFile) }));
+    write(root, "spec/logic/Pricing.yaml", pricing.replace("halve it", "halve the total"));
+    const calls: string[] = [];
+    await build(loadProject(root), { generate: generator(calls), test: passing });
+    assert.deepEqual(calls, [logicFile, stateFile, viewFile]);
+});
+
+test("a failed claude call reports its reason, not the command", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "intent-bin-"));
+    writeFileSync(join(bin, "claude"), "#!/bin/sh\necho \"You've hit your limit\"\nexit 1\n", { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+        await assert.rejects(build(loadProject(fixture()), { test: passing }), (error: Error) => {
+            assert.match(error.message, /You've hit your limit/);
+            assert.doesNotMatch(error.message, /--safe-mode/);
+            return true;
+        });
+    } finally {
+        process.env.PATH = path;
+    }
 });
