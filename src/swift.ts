@@ -126,7 +126,9 @@ Never read the current date, time zone or locale. Calendar arithmetic uses a Gre
 Its public init takes ${injected}every property, with empty defaults.
 A method that calls a service is async and handles its errors.`;
     }
-    return `Declare \`public struct ${component.name}: View\`, taking its state objects in a public init.
+    const states = component.uses.filter((id) => id.startsWith("state.")).map((id) => id.slice("state.".length));
+    const labels = states.map((state) => `${lowerFirst(state)}: ${state}State`).join(", ");
+    return `Declare \`public struct ${component.name}: View\` with exactly \`public init(${labels})\`.
 Give every element named in the spec an .accessibilityIdentifier with that name.`;
 }
 

@@ -363,3 +363,13 @@ test("a failed claude call reports its reason, not the command", async () => {
         process.env.PATH = path;
     }
 });
+
+test("fixes the labels of a view's init, so regeneration cannot rename them", async () => {
+    const prompts: string[] = [];
+    const generate: Generate = async (request) => {
+        prompts.push(request.prompt);
+        await generator()(request);
+    };
+    await build(loadProject(fixture(view)), { generate, test: passing });
+    assert.match(prompts.at(-1)!, /public init\(cart: CartState\)/);
+});

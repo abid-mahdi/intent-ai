@@ -93,7 +93,7 @@ function surface(c: Component): unknown {
     if (c.layer === "models") return [c.spec.fields, c.spec.values];
     if (c.layer === "logic" || c.layer === "services") return Object.entries(c.spec.operations).map(([name, o]) => [name, o.input, o.output, o.errors]);
     if (c.layer === "state") return [c.spec.fields, Object.entries(c.spec.actions).map(([name, a]) => [name, a.input])];
-    return c.name;
+    return [c.name, c.uses.filter((id) => id.startsWith("state."))];
 }
 
 function canonical(_: string, value: unknown): unknown {

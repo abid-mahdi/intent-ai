@@ -46,8 +46,8 @@ components:
     files:
       swift/Sources/PricingDemo/State/CheckoutState.swift: 143517d68a06edb7
   view.CheckoutView:
-    spec: 2aed57966c726fa4
-    interface: fc5ebc4aeb4e2709
+    spec: 2c791d21c5581006
+    interface: 53d48e81028ffbb8
     deps:
       state.Checkout: b345cf4cb2af0a92
     model: claude-sonnet-5-5
