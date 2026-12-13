@@ -1,21 +1,17 @@
 # Intent
 
-**Write the spec. Get tested Swift.** Specs are the source you edit; code is generated, committed and locked.
+**Write the spec. Get tested Swift.** You edit specs; code is generated, committed and locked.
 
 ![status: MVP](https://img.shields.io/badge/status-MVP-orange) ![node 22+](https://img.shields.io/badge/node-22%2B-339933) ![Swift 6](https://img.shields.io/badge/output-Swift%206-F05138) ![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178C6)
 
 ## Spec in, test out
-
 ```yaml
-# spec/logic/Pricing.yaml (excerpt)
-cases:
-  - { name: rounds half up, in: [10.05, 50], out: 5.03 }
+- { name: rounds half up, in: [10.05, 50], out: 5.03 }
 ```
 
-becomes, with no AI involved:
-
+becomes, with no AI:
 ```swift
-@Test("applyDiscount: rounds half up")
+@Test("applyDiscount: rounds half up")   // inside PricingTests
 func applyDiscount4() throws {
     let actual: Decimal = try Pricing.applyDiscount(total: dec("10.05"), percent: 50)
     let expected: Decimal = dec("5.03")
@@ -23,11 +19,9 @@ func applyDiscount4() throws {
 }
 ```
 
-The model writes only the implementation. It never gets to write what "correct" means.
-
 ```mermaid
 flowchart LR
-    S[spec/*.yaml] --> V[validate] --> T[tests + types<br/>no AI] --> G[claude writes code] --> C{swift test}
+    S[spec/*.yaml] --> T[validate<br/>tests + types] --> G[claude writes code] --> C{swift test}
     C -- fail, up to 3x --> G
     C -- pass --> L[swift/ + intent.lock]
 ```
@@ -39,28 +33,22 @@ Needs Node 22+, Swift 6 and a signed-in [Claude Code](https://claude.com/claude-
 1. `git clone https://github.com/abid-mahdi/intent-ai && cd intent-ai`
 2. `npm install && npm run build`
 3. `node dist/src/cli.js check examples/pricing` (no AI)
-4. Change a rule or case in `examples/pricing/spec/logic/Pricing.yaml`
+4. Edit a rule in `examples/pricing/spec/logic/Pricing.yaml`
 5. `node dist/src/cli.js build examples/pricing`
 
 ## Built on the shoulders of
 
-| Project | What we borrowed | What Intent does differently |
+| Project | Borrowed | Intent differs |
 |---|---|---|
-| [PDD](https://github.com/promptdriven/pdd) | Prompts are source; per-unit content hashes decide what to rebuild | Typed YAML; dependents rebuild only when an interface changes |
-| [CodeSpeak](https://codespeak.dev) | Specs compile to code that must pass tests | Test cases are data, turned into tests without a model |
+| [PDD](https://github.com/promptdriven/pdd) | Prompts are source; content hashes pick what to rebuild | Typed YAML; dependents rebuild only on interface changes |
+| [CodeSpeak](https://codespeak.dev) | Generated code must pass tests | Cases are data, compiled to tests without a model |
 | [Codeplain](https://github.com/Codeplain-ai/codeplain) | Never hand-edit generated code | A lockfile detects edits |
-| [Spec Kit](https://github.com/github/spec-kit) | Specs live in the repo beside the code | Intent owns the generated files |
-| [OpenSpec](https://github.com/Fission-AI/OpenSpec) | Concrete scenarios next to requirements | Scenarios are executable |
-| [ponytail](https://github.com/DietrichGebert/ponytail) | Write the least code that works | Applied to the tool and its generator prompt |
-| [i-have-adhd](https://github.com/ayghri/i-have-adhd) | Action first, short numbered output | Applied to CLI messages |
-
-Ideas only: no code was copied.
+| [Spec Kit](https://github.com/github/spec-kit) | Specs live beside the code | Intent owns the generated files |
+| [OpenSpec](https://github.com/Fission-AI/OpenSpec) | Concrete scenarios | Scenarios are executable |
+| [ponytail](https://github.com/DietrichGebert/ponytail), [i-have-adhd](https://github.com/ayghri/i-have-adhd) | Least code; action-first short lists | Applied to the generator prompt and CLI |
 
 ## Honest state
 
-- **Works:** `plan`, `build`, `check`; models and logic with tests; view models and SwiftUI views (compile-checked only).
+- **Works:** `plan`, `build`, `check`. View models and views are compile-checked only.
 - **Not built:** other languages, OpenAPI linking, screenshot approval, random-input rule tests.
-- **Know this:** generated code runs unsandboxed on your machine during tests. Passing tests only proves the listed cases.
-- **License:** none chosen yet.
-
-[Design](docs/superpowers/specs/2026-12-13-intent-design.md)
+- **Beware:** generated code runs unsandboxed during tests, and tests only prove the listed cases. No license chosen yet.

@@ -3,10 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { build, check, type Generate, type Test } from "../src/build.js";
-import { makePlan, readLock } from "../src/plan.js";
-import { loadProject, SpecError } from "../src/spec.js";
-import { judgeTestRun, tests as testFiles } from "../src/swift.js";
+import { build, check, judgeTestRun, makePlan, type Generate, type Test } from "../src/build.js";
+import { loadProject } from "../src/spec.js";
+import { tests as testFiles } from "../src/swift.js";
 
 const pricing = `logic: Pricing
 operations:
@@ -55,8 +54,7 @@ const problems = (files: Record<string, string>): string => {
     try {
         loadProject(fixture(files));
     } catch (error) {
-        assert.ok(error instanceof SpecError);
-        return error.message;
+        return (error as Error).message;
     }
     return "";
 };
@@ -104,7 +102,7 @@ test("a rule change rebuilds one component, a signature change rebuilds its user
     const root = fixture();
     await build(loadProject(root), { generate: generator(), test: passing });
     const reasons = () =>
-        makePlan(loadProject(root), readLock(root)).steps.filter((s) => s.reason).map((s) => s.component.id);
+        makePlan(loadProject(root)).steps.filter((s) => s.reason).map((s) => s.component.id);
     write(root, "spec/logic/Pricing.yaml", pricing.replace("halve it", "halve the total"));
     assert.deepEqual(reasons(), ["logic.Pricing"]);
     write(root, "spec/logic/Pricing.yaml", pricing.replace("errors: [Negative]", "errors: [Negative, TooBig]"));
