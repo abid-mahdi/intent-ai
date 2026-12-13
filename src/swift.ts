@@ -111,15 +111,6 @@ Give every element named in the spec an .accessibilityIdentifier with that name.
 
 /** Relative path to file contents. */
 export type Files = Map<string, string>;
-export type TestResult = { ok: boolean; output: string };
-
-/** A passing run that executed a different number of tests than the spec lists is a failure. */
-export function judgeTestRun(result: TestResult, expectedTests: number): TestResult {
-    if (!result.ok || expectedTests === 0) return result;
-    const count = /Test run with (\d+) tests?/.exec(result.output)?.[1];
-    if (count !== undefined && Number(count) === expectedTests) return result;
-    return { ok: false, output: `${result.output}\nExpected ${expectedTests} tests to run, but ${count ?? "none"} did.` };
-}
 
 /** Folders that only hold generated files. */
 export const managedDirs = (project: Project): string[] => [`swift/Sources/${project.config.app}`, `swift/Tests/${project.config.app}Tests`];

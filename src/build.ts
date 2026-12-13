@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { Num, numbered, type Component, type Project } from "./spec.js";
@@ -14,7 +14,8 @@ export type Test = (directory: string, expectedTests: number) => Promise<Result>
 
 const run = (command: string, args: string[], cwd: string, input = ""): Promise<Result> =>
     new Promise((resolve) => {
-        const options = { cwd, maxBuffer: 32 * 1024 * 1024, timeout: 15 * 60_000 };
+        const { CLAUDECODE: _nested, ...env } = process.env;
+        const options = { cwd, env, maxBuffer: 32 * 1024 * 1024, timeout: 15 * 60_000 };
         const child = execFile(command, args, options, (error, stdout, stderr) =>
             resolve({ ok: !error, output: `${stdout}\n${stderr}\n${error?.message ?? ""}` }),
         );
@@ -39,16 +40,22 @@ const claude: Generate = async ({ directory, model, prompt }) => {
     if (!result.ok) throw new Error(`claude failed: ${result.output.trim().slice(-2000)}`);
 };
 
-/** A passing run that executed a different number of tests than the specs list is a failure. */
-export function judgeTestRun(result: Result, expected: number): Result {
+/** Generated code can print anything and exit 0, so only a complete xunit report from the runner counts. */
+export function judgeTestRun(result: Result, report: string | undefined, expected: number): Result {
     if (!result.ok || expected === 0) return result;
-    const count = /Test run with (\d+) tests?/.exec(result.output)?.[1];
+    const suite = /<testsuite [^>]*errors="0" tests="(\d+)" failures="0" skipped="0"[^>]*>[\s\S]*<\/testsuites>/;
+    const count = suite.exec(report ?? "")?.[1];
     if (Number(count) === expected) return result;
-    return { ok: false, output: `Expected ${expected} tests to run, but ${count ?? "none"} did.` };
+    return { ok: false, output: `Expected ${expected} tests to run, but the test report shows ${count ?? "none"}.` };
 }
 
-const swiftTest: Test = async (directory, expected) =>
-    judgeTestRun(await run("swift", ["test"], join(directory, "swift")), expected);
+const swiftTest: Test = async (directory, expected) => {
+    const swift = join(directory, "swift");
+    const report = join(swift, ".build/report-swift-testing.xml");
+    rmSync(report, { force: true });
+    const result = await run("swift", ["test", "--xunit-output", join(swift, ".build/report.xml")], swift);
+    return judgeTestRun(result, read(report), expected);
+};
 
 /** The lines that explain a failure, without the build noise around them. */
 function failureLines(output: string): string[] {
@@ -67,9 +74,19 @@ const hash = (text: string): string => createHash("sha256").update(text).digest(
 const hashFiles = (files: Files): Record<string, string> => Object.fromEntries([...files].map(([file, text]) => [file, hash(text)]));
 const read = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf8") : undefined);
 
-function readLock(root: string): z.infer<typeof lockSchema> {
-    const text = read(join(root, "intent.lock"));
-    return text === undefined ? { version: 1, scaffold: {}, components: {} } : lockSchema.parse(parse(text));
+/** Lock keys are read, written and deleted, so each must stay inside a generated folder. */
+function readLock(project: Project): z.infer<typeof lockSchema> {
+    const text = read(join(project.root, "intent.lock"));
+    if (text === undefined) return { version: 1, scaffold: {}, components: {} };
+    const { data: lock } = lockSchema.safeParse(parse(text));
+    if (!lock) throw new Error("intent.lock is damaged.\nNext: git restore intent.lock");
+    for (const file of [lock.scaffold, ...Object.values(lock.components).map((c) => c.files)].flatMap(Object.keys)) {
+        const inside = managedDirs(project).some((directory) => file.startsWith(`${directory}/`));
+        if (file !== posix.normalize(file) || (file !== "swift/Package.swift" && !inside)) {
+            throw new Error(`intent.lock names ${file}, outside the generated folders.\nNext: git restore intent.lock`);
+        }
+    }
+    return lock;
 }
 
 /** What other components compile against. Rules, cases and notes are left out. */
@@ -96,7 +113,7 @@ function listFiles(root: string, directory: string): string[] {
 }
 
 export function makePlan(project: Project) {
-    const lock = readLock(project.root);
+    const lock = readLock(project);
     const components = project.components.filter((c) => project.config.targets.swift.builds.includes(c.layer));
 
     const interfaces = new Map<string, string>();
@@ -132,6 +149,7 @@ export function makePlan(project: Project) {
             if (!previous) reason = "new";
             else if (previous.spec !== spec) reason = "spec changed";
             else if (changed.length) reason = `interface of ${changed.join(", ")} changed`;
+            else if (!previous.files[source]) reason = "no code recorded";
         }
         const testCount =
             component.layer === "logic" ? Object.values(component.spec.operations).reduce((n, o) => n + o.cases.length, 0) : 0;
@@ -237,10 +255,12 @@ export async function build(project: Project, options: Options = {}): Promise<bo
             const { spec, interfaceHash, deps } = step;
             return [step.component.id, { spec, interface: interfaceHash, deps, ...(used && { model: used }), files: hashFiles(files) }];
         });
-        for (const file of plan.recorded) if (!written.has(file)) rmSync(join(project.root, file), { force: true });
+        // Write, then delete, then swap the lock in: an interrupted build never loses the old code first.
         writeAll(project.root, written);
+        for (const file of plan.recorded) if (!written.has(file)) rmSync(join(project.root, file), { force: true });
         const lock = { version: 1, scaffold: hashFiles(plan.scaffold), components: Object.fromEntries(components) };
-        write(project.root, "intent.lock", `# Written by intent. Do not edit.\n${stringify(lock)}`);
+        write(project.root, "intent.lock.tmp", `# Written by intent. Do not edit.\n${stringify(lock)}`);
+        renameSync(join(project.root, "intent.lock.tmp"), join(project.root, "intent.lock"));
         return true;
     } finally {
         rmSync(workspace, { recursive: true, force: true });

@@ -16,6 +16,9 @@ export function parseYaml(text: string): unknown {
     const problem = document.errors[0] ?? document.warnings[0];
     if (problem) throw new Error(problem.message);
     visit(document, {
+        Alias() {
+            throw new Error("YAML aliases are not allowed");
+        },
         Scalar(_, node) {
             if (typeof node.value === "number") node.value = new Num(node.source ?? String(node.value));
         },

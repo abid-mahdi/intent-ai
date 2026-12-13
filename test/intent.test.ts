@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { build, check, judgeTestRun, makePlan, type Generate, type Test } from "../src/build.js";
 import { loadProject } from "../src/spec.js";
@@ -127,8 +128,53 @@ test("refuses to overwrite files it did not create", async () => {
     assert.equal(readFileSync(join(root, "swift/Package.swift"), "utf8"), "// mine\n");
 });
 
-test("a run with the wrong number of tests is a failure", () => {
-    assert.equal(judgeTestRun({ ok: true, output: "Test run with 0 tests passed" }, 2).ok, false);
-    assert.equal(judgeTestRun({ ok: true, output: "no tests" }, 2).ok, false);
-    assert.equal(judgeTestRun({ ok: true, output: "Test run with 2 tests in 1 suite passed" }, 2).ok, true);
+test("trusts only a complete test report with the expected count", () => {
+    const report = (tests: number, failures = 0) =>
+        `<testsuites>\n<testsuite name="TestResults" errors="0" tests="${tests}" failures="${failures}" skipped="0" time="1">\n</testsuite>\n</testsuites>`;
+    const passed = { ok: true, output: "Test run with 2 tests passed" };
+    assert.equal(judgeTestRun(passed, undefined, 2).ok, false);
+    assert.equal(judgeTestRun(passed, "<testsuites>\n", 2).ok, false);
+    assert.equal(judgeTestRun(passed, report(0), 2).ok, false);
+    assert.equal(judgeTestRun(passed, report(2, 1), 2).ok, false);
+    assert.equal(judgeTestRun(passed, report(2), 2).ok, true);
+});
+
+test("rejects YAML aliases", () => {
+    assert.match(problems({ "spec/logic/Pricing.yaml": pricing.replace("[10.10]", "&loop [*loop]") }), /aliases are not allowed/);
+});
+
+test("rejects lock paths outside the generated folders", async () => {
+    const root = fixture();
+    await build(loadProject(root), { generate: generator(), test: passing });
+    const victim = `${root}-victim`;
+    writeFileSync(victim, "keep");
+    const original = readFileSync(join(root, "intent.lock"), "utf8");
+    for (const key of [`../${basename(victim)}`, victim, `swift/Sources/Demo/../../../../${basename(victim)}`]) {
+        const hash = createHash("sha256").update("keep").digest("hex").slice(0, 16);
+        const entry = `  logic.Gone:\n    spec: a\n    interface: a\n    deps: {}\n    files:\n      "${key}": ${hash}\n`;
+        writeFileSync(join(root, "intent.lock"), original.replace("components:\n", `components:\n${entry}`));
+        await assert.rejects(build(loadProject(root), { generate: generator(), test: passing }), /outside the generated folders/);
+        assert.equal(readFileSync(victim, "utf8"), "keep");
+    }
+});
+
+test("regenerates a component whose code is not recorded", async () => {
+    const root = fixture();
+    await build(loadProject(root), { generate: generator(), test: passing });
+    const lock = readFileSync(join(root, "intent.lock"), "utf8");
+    writeFileSync(join(root, "intent.lock"), lock.replace(/files:\n +swift\/Sources\/Demo\/State\/CartState\.swift:.*\n/, "files: {}\n"));
+    rmSync(join(root, "swift/Sources/Demo/State/CartState.swift"));
+    assert.deepEqual(makePlan(loadProject(root)).steps.map((s) => s.reason), [undefined, "no code recorded"]);
+});
+
+test("a failed write removes nothing and keeps the old lock", async () => {
+    const root = fixture({ "spec/models/Old.yaml": "model: Old\nfields: { a: Int }\n" });
+    await build(loadProject(root), { generate: generator(), test: passing });
+    const lock = readFileSync(join(root, "intent.lock"), "utf8");
+    rmSync(join(root, "spec/models/Old.yaml"));
+    write(root, "spec/models/New.yaml", "model: New\nfields: { a: Int }\n");
+    mkdirSync(join(root, "swift/Sources/Demo/Models/New.swift"));
+    await assert.rejects(build(loadProject(root), { generate: generator(), test: passing }), /EISDIR/);
+    assert.equal(existsSync(join(root, "swift/Sources/Demo/Models/Old.swift")), true);
+    assert.equal(readFileSync(join(root, "intent.lock"), "utf8"), lock);
 });

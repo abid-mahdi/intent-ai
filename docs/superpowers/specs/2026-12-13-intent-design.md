@@ -15,7 +15,7 @@
 1. The tool writes the package, models, error enums and tests.
 2. It refuses if generated files were edited or unknown files are in the way.
 3. `claude -p` writes logic, view models and views in a throwaway copy (Read, Write, Edit only; user settings off). Only the requested file is kept.
-4. `swift test`, up to 3 attempts. Tests run must equal cases listed.
+4. `swift test`, up to 3 attempts. The xunit report must show every listed case passing.
 5. The project is written only after everything passes.
 
 A component is regenerated when it is new, its spec changes, or a dependency's interface changes.
@@ -26,3 +26,4 @@ A component is regenerated when it is new, its spec changes, or a dependency's i
 - The model sees the cases; only the prompt stops it special-casing them.
 - Views compile for macOS in `swift test`, not iOS.
 - `Package.swift` is generated, so no third-party dependencies yet.
+- Generated code runs inside the test process, so deliberately hostile code could forge that report.

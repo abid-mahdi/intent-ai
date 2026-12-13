@@ -19,7 +19,7 @@ components:
     files:
       swift/Sources/PricingDemo/Models/Basket.swift: 6bd97aaebcf72478
   logic.Pricing:
-    spec: 48c85be257af6ecb
+    spec: 8dc7d2a3fb4797a4
     interface: aaee3d6833bb146b
     deps:
       models.Basket: 233b8ef2ee7b59a5

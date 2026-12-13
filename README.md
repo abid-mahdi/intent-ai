@@ -51,4 +51,4 @@ Needs Node 22+, Swift 6 and a signed-in [Claude Code](https://claude.com/claude-
 
 - **Works:** `plan`, `build`, `check`. View models and views are compile-checked only.
 - **Not built:** other languages, OpenAPI linking, screenshot approval, random-input rule tests.
-- **Beware:** generated code runs unsandboxed during tests, and tests only prove the listed cases. No license chosen yet.
+- **Beware:** generated code runs unsandboxed during tests, tests only prove listed cases, and only git review catches code and lock edited together. No license yet.
