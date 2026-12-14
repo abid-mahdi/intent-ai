@@ -2,14 +2,14 @@
 
 ![Status: MVP](https://img.shields.io/badge/status-MVP-orange) ![Node 22+](https://img.shields.io/badge/node-22%2B-339933) ![Output: Swift 6](https://img.shields.io/badge/output-Swift%206-F05138)
 
-**Write the spec. Get tested code.** Intent is a compiler from structured YAML specs to application code. Only Swift output works today. The spec format is language-neutral by design.
+**Write the spec. Get tested code.** Intent is a compiler from structured YAML specs to application code. The spec format is meant to be language-neutral; only Swift output works today.
 
 ## The problem
 When AI writes code from a chat, what you asked for stays in the chat. The repository holds only the result, so nobody can tell which behaviour was intended, and the next prompt can change things you did not ask to change.
 
 ## What you get
-- **The spec is the source.** You edit and review short YAML; the code is generated and committed beside it.
-- **Your examples are the tests.** Each case becomes a test with no AI involved, and nothing is saved until every test passes.
+- **The spec is the source.** You edit and review short YAML; the code is generated and committed beside it, because regenerating can give different code.
+- **Your examples are the tests.** Each case becomes a test with no AI involved, and nothing is written to the project until every test passes.
 - **Small rebuilds.** A rule change regenerates one component; a signature change also regenerates its users.
 - **No silent drift.** `intent.lock` records every generated file, so hand edits and stale code are caught.
 - **Checks without AI.** `intent plan` and `intent check` never call a model.
@@ -24,7 +24,7 @@ flowchart LR
     R -->|all pass| O["swift/ and intent.lock"]
     R -->|"fail, up to 3 attempts"| C
 ```
-A component that fails 3 times stops the build and nothing is saved. Code that already passed is reused on the next run. A `service` spec (storage, camera, network) becomes a protocol that your app implements and view models receive.
+A component that fails 3 times stops the build and nothing is written to the project. Code that already passed is reused on the next run. A `service` spec (storage, camera, network) becomes a protocol that your app implements and view models receive.
 
 ## Spec to test
 A case in [`TodoList.yaml`](examples/todo/spec/state/TodoList.yaml):
@@ -45,7 +45,7 @@ let todos_expected: [Todo] = []
 ```
 
 ## Quick start
-Needs macOS 14+, Node 22+ and Swift 6. Building also needs a signed-in [Claude Code](https://claude.com/claude-code).
+Needs macOS 14+, Node 22+ and Swift 6. Building also needs a recent, signed-in [Claude Code](https://claude.com/claude-code): `build` calls Claude and uses your quota. There is no global install, so `intent` on this page means `node dist/src/cli.js`.
 
 ```sh
 git clone https://github.com/abid-mahdi/intent-ai
@@ -53,7 +53,7 @@ cd intent-ai
 npm install && npm run build
 node dist/src/cli.js check examples/todo   # runs the example's 6 tests, no AI
 ```
-Then change behaviour. In [`Title.yaml`](examples/todo/spec/logic/Title.yaml), add the rule `turn repeated spaces inside into one` and the case `{ name: squeezes spaces, in: ["Oat   milk"], out: Oat milk }`, then:
+Then change behaviour. In [`Title.yaml`](examples/todo/spec/logic/Title.yaml), add `turn repeated spaces inside into one` to `operations.clean.rules` and `{ name: squeezes spaces, in: ["Oat   milk"], out: Oat milk }` to `operations.clean.cases`, then:
 ```sh
 node dist/src/cli.js plan examples/todo    # shows what will be regenerated
 node dist/src/cli.js build examples/todo   # regenerates it and runs all the tests
