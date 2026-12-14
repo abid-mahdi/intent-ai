@@ -36,12 +36,38 @@ add:
 ```
 
 1. `given` sets fields after `init`; the rest keep their defaults. `in` lists the inputs in order.
-2. `stubs` gives each service operation one result per case: `out`, or a listed `error`. An operation that returns nothing succeeds unless given an error, and one that returns a value needs a stub if it is called.
+2. `stubs` gives each service operation a result: `out`, or a listed `error`. An operation that returns nothing succeeds unless given an error, and one that returns a value needs a stub if it is called.
 3. `expect` checks only the fields it names. `calls` is every service call in order, so leaving it out means none.
 4. Without a model, the tool writes a recording fake per used service and one Swift Testing test per case.
 5. Unknown names, wrong types, repeated case names, contradicting cases, stubs that are never called and cases that check nothing are spec errors.
 
 Cases are part of the spec's fingerprint. A spec without them keeps the fingerprint it had before.
+
+## Re-read, partial save and refresh
+
+Another device may change a record after a view model has loaded it, so a case must be able to load, let the user edit, then save or refresh:
+
+```yaml
+refresh:
+  cases:
+    - name: keeps unsaved edits
+      before: [{ action: load }, { given: { title: Mine } }]
+      stubs:
+        NoteStore.load: [{ out: { title: Old, body: Old } }, { out: { title: Theirs, body: Theirs } }]
+      expect: { title: Mine, body: Theirs }
+      calls: [{ NoteStore.load: [] }, { NoteStore.load: [] }]
+```
+
+1. `before` lists earlier steps on the same view model, in order: run an action (`action`, `in`) or set fields as the user would (`given`). `expect` is checked after the case's own action; `calls` covers every step. A case with `before` takes no `given` of its own, which a load would overwrite: put it in `before`, after the step it follows.
+2. A list of results answers successive calls. It has at least two, not all the same, one for each time `calls` names the operation. In a list, `{}` is success for an operation that returns nothing.
+
+Options weighed, smallest first:
+
+1. Nothing new: `given` can stand in for a load only if the loaded copy is a public field, and never proves that loading and saving agree.
+2. Result lists alone: only reach an action that loads twice itself.
+3. `before` alone: every load returns the same record, so nothing can change elsewhere.
+4. Both (chosen): covers all three, checked by ordinary tests.
+5. Policy keywords such as `merge:`, or prompt wording: a second language to learn, or nothing that enforces it.
 
 ## Build
 
@@ -58,7 +84,7 @@ Regenerate when a component is new, its spec or a dependency's interface changes
 ## Limits
 
 - Not built: Scala, OpenAPI, screenshot approval, random-input and UI tests.
-- View models are tested only by their cases. A case cannot give two calls of one operation different results, run actions in sequence, or observe a field while an action is suspended.
+- View models are tested only by their cases. Steps run one after another: a case cannot change a field or a result while an action is suspended, or observe one then.
 - Generated code runs unsandboxed in the tests, and hostile code could forge the report.
 - Only the prompt stops the model special-casing cases it can see.
 - A logic rule change that breaks a view model case is reported against the logic component.

@@ -55,12 +55,23 @@ const common = { uses: strings, notes: text };
 const testCase = z
     .strictObject({ name: text, in: z.array(z.unknown()), out: z.unknown().optional(), error: typeName.optional() })
     .refine((c) => (c.out === undefined) !== (c.error === undefined), "needs exactly one of out or error");
+const stubResult = z.strictObject({ out: z.unknown().optional(), error: typeName.optional() });
+const stubShape = "expected { out }, { error } or a list of two or more";
+const stub = z.union([stubResult, z.array(stubResult).min(2, stubShape)], { error: stubShape });
+const step = z.union(
+    [
+        z.strictObject({ action: name, in: z.array(z.unknown()).optional() }),
+        z.strictObject({ given: z.record(name, z.unknown()).refine((fields) => Object.keys(fields).length > 0, "sets no field") }),
+    ],
+    { error: "expected { action, in } or { given }" },
+);
 const stateCase = z
     .strictObject({
         name: text,
         given: z.record(name, z.unknown()).optional(),
         in: z.array(z.unknown()).optional(),
-        stubs: z.record(z.string(), z.strictObject({ out: z.unknown().optional(), error: typeName.optional() })).optional(),
+        before: z.array(step).min(1).optional(),
+        stubs: z.record(z.string(), stub).optional(),
         expect: z.record(name, z.unknown()).optional(),
         calls: z
             .array(z.record(z.string(), z.array(z.unknown())).refine((call) => Object.keys(call).length === 1, "must name one operation"))
@@ -304,24 +315,47 @@ function checkStateCases(
                 else entries.forEach(([field, type], position) => verify(`${prefix}${field}`, type, values[position]));
             };
 
-            verifyAll(input, each.in ?? [], "", `expected ${Object.keys(input).length} input(s)`);
-            for (const [section, values] of [["given", each.given], ["expect", each.expect]] as const) {
-                for (const [field, value] of Object.entries(values ?? {})) {
+            const verifyFields = (section: string, values: Record<string, unknown> = {}): void => {
+                for (const [field, value] of Object.entries(values)) {
                     if (Object.hasOwn(fields, field)) verify(`${section}.${field}`, fields[field]!, value);
                     else report(`${section}.${field} is not a field`);
                 }
-            }
-            for (const [key, { out, error }] of Object.entries(each.stubs ?? {})) {
+            };
+
+            verifyAll(input, each.in ?? [], "", `expected ${Object.keys(input).length} input(s)`);
+            verifyFields("given", each.given);
+            verifyFields("expect", each.expect);
+            // A step such as a load would overwrite fields set before it.
+            if (each.before && each.given) report("put given in before, after the step it follows");
+            (each.before ?? []).forEach((earlier, position) => {
+                const label = `before step ${position + 1}: `;
+                if ("given" in earlier) return verifyFields(`${label}given`, earlier.given);
+                if (!Object.hasOwn(actions, earlier.action)) return report(`${label}${earlier.action} is not an action`);
+                const types = actions[earlier.action]!.input;
+                const miscounted = `${label}${earlier.action} takes ${Object.keys(types).length} input(s)`;
+                verifyAll(types, earlier.in ?? [], label, miscounted);
+            });
+            for (const [key, results] of Object.entries(each.stubs ?? {})) {
                 const operation = operations.get(key);
                 if (!operation) {
                     report(`${key} is not an operation of a used service`);
                     continue;
                 }
-                if (operation.output === undefined) {
-                    if (!error || out !== undefined) report(`stub ${key} returns nothing, so give it only an error`);
-                } else if ((out === undefined) === (error === undefined)) report(`stub ${key} needs exactly one of out or error`);
-                else if (out !== undefined) verify(`stub ${key}`, operation.output, out);
-                if (error && !operation.errors.includes(error)) report(`${error} is not listed in errors of ${key}`);
+                const listed = Array.isArray(results);
+                [results].flat().forEach(({ out, error }, position) => {
+                    const label = `stub ${key}${listed ? ` result ${position + 1}` : ""}`;
+                    if (operation.output === undefined) {
+                        // In a list, {} is the successful call between failures.
+                        if (out !== undefined || (!error && !listed)) report(`${label} returns nothing, so give it only an error`);
+                    } else if ((out === undefined) === (error === undefined)) report(`${label} needs exactly one of out or error`);
+                    else if (out !== undefined) verify(label, operation.output, out);
+                    if (error && !operation.errors.includes(error)) report(`${error} is not listed in errors of ${key}`);
+                });
+                const count = (each.calls ?? []).filter((call) => Object.hasOwn(call, key)).length;
+                if (listed && count !== results.length) report(`stub ${key} lists ${results.length} results, but calls names it ${count} time(s)`);
+                if (listed && new Set(results.map(same)).size === 1) {
+                    report(`stub ${key} lists identical results, so give one result, or none if the calls only succeed`);
+                }
             }
             for (const [key, args] of (each.calls ?? []).flatMap((call) => Object.entries(call))) {
                 const operation = operations.get(key);
@@ -342,7 +376,7 @@ function checkStateCases(
 
             const earlier = cases.slice(0, index);
             if (each.name !== undefined && earlier.some((e) => e.name === each.name)) report(`another case is already named "${each.name}"`);
-            const setup = (c: typeof each) => same([c.given ?? {}, c.in ?? [], c.stubs ?? {}]);
+            const setup = (c: typeof each) => same([c.given ?? {}, c.before ?? [], c.in ?? [], c.stubs ?? {}]);
             const contradicts = (e: typeof each) =>
                 setup(e) === setup(each) &&
                 (same(e.calls ?? []) !== same(each.calls ?? []) ||

@@ -635,3 +635,213 @@ actions:
     };
     assert.equal(await build(loadProject(root), { generate }), true);
 });
+
+// Written by the release before sequences. It must never change, or upgrading rewrites tests.
+const caseLock = `version: 1
+scaffold:
+  swift/Package.swift: 6aa087c87134327b
+  swift/Sources/Demo/Module.swift: 8ad9e534f78816a5
+  swift/Tests/DemoTests/Support.swift: 47b663b03dd24276
+components:
+  services.TaskStore:
+    spec: 7944ec237cd3a50d
+    interface: 8e5b852fcdbcce48
+    deps: {}
+    files:
+      swift/Sources/Demo/Services/TaskStore.swift: 6fad4f31c175efe3
+      swift/Sources/Demo/Services/TaskStoreError.swift: dfe172d0bb08ed14
+  state.Todo:
+    spec: cd54140422dd2a57
+    interface: 4bf5cf05da290c49
+    deps:
+      services.TaskStore: 8e5b852fcdbcce48
+    model: m
+    files:
+      swift/Tests/DemoTests/TodoStateTests.swift: 5606da60ed768d1f
+      swift/Sources/Demo/State/TodoState.swift: bad8d5a6b2b79241
+`;
+
+test("state cases without sequences keep their fingerprints and generated tests", async () => {
+    const root = fixture(todoFiles());
+    rmSync(join(root, "spec/logic/Pricing.yaml"));
+    rmSync(join(root, "spec/state/Cart.yaml"));
+    await build(loadProject(root), { generate: generator(), test: passing });
+    assert.equal(readFileSync(join(root, "intent.lock"), "utf8"), `# Written by intent. Do not edit.\n${caseLock}`);
+});
+
+const editor = `state: Editor
+uses: [models.Note, services.NoteStore]
+fields: { title: String, body: String }
+actions:
+  load:
+    cases:
+      - stubs: { NoteStore.load: { out: { title: Old, body: Old } } }
+        expect: { title: Old, body: Old }
+        calls: [{ NoteStore.load: [] }]
+  save:
+    cases:
+      - name: keeps what another device changed
+        before: [{ action: load }, { given: { title: Mine } }]
+        stubs:
+          NoteStore.load: [{ out: { title: Old, body: Old } }, { out: { title: Old, body: Theirs } }]
+        calls: [{ NoteStore.load: [] }, { NoteStore.load: [] }, { NoteStore.save: [{ title: Mine, body: Theirs }] }]
+      - name: keeps the edit for a retry after a failed save
+        before: [{ action: load }, { given: { title: Mine } }, { action: save }]
+        stubs:
+          NoteStore.load: { out: { title: Old, body: Old } }
+          NoteStore.save: [{ error: Offline }, {}]
+        calls:
+          - { NoteStore.load: [] }
+          - { NoteStore.load: [] }
+          - { NoteStore.save: [{ title: Mine, body: Old }] }
+          - { NoteStore.load: [] }
+          - { NoteStore.save: [{ title: Mine, body: Old }] }
+      - name: keeps a body edit
+        before: [{ action: load }, { given: { body: Mine } }]
+        stubs:
+          NoteStore.load: [{ out: { title: Old, body: Old } }, { out: { title: Theirs, body: Old } }]
+        calls: [{ NoteStore.load: [] }, { NoteStore.load: [] }, { NoteStore.save: [{ title: Theirs, body: Mine }] }]
+  refresh:
+    cases:
+      - name: keeps unsaved edits
+        before: [{ action: load }, { given: { title: Mine } }]
+        stubs:
+          NoteStore.load: [{ out: { title: Old, body: Old } }, { out: { title: Theirs, body: Theirs } }]
+        expect: { title: Mine, body: Theirs }
+        calls: [{ NoteStore.load: [] }, { NoteStore.load: [] }]
+      - name: takes a remote title change
+        before: [{ action: load }, { given: { body: Mine } }]
+        stubs:
+          NoteStore.load: [{ out: { title: Old, body: Old } }, { out: { title: Theirs, body: Old } }]
+        expect: { title: Theirs, body: Mine }
+        calls: [{ NoteStore.load: [] }, { NoteStore.load: [] }]
+`;
+const editorFiles = (content = editor) => ({
+    "spec/models/Note.yaml": "model: Note\nfields: { title: String, body: String }\n",
+    "spec/services/NoteStore.yaml":
+        "service: NoteStore\nuses: [models.Note]\noperations:\n  load: { output: Note, errors: [Offline] }\n  save: { input: { note: Note }, errors: [Offline] }\n",
+    "spec/state/Editor.yaml": content,
+});
+
+test("emits earlier steps and successive stub results", () => {
+    const project = loadProject(fixture(editorFiles()));
+    const source = [...testFiles(project, project.components.find((c) => c.name === "Editor")!).values()][0]!;
+    const save = source.split("func save_1")[1]!.split("@Test")[0]!;
+    assert.match(save, /noteStore_fake\.stub_load = Queue_\(\[\.success\(Note\(title: "Old", body: "Old"\)\), \.success\(Note\(title: "Old", body: "Theirs"\)\)\]\)/);
+    assert.match(save, /await model_\.load\(\)\n {8}model_\.title = "Mine"\n {8}await model_\.save\(\)\n/);
+    assert.match(source.split("func load_1")[1]!.split("@Test")[0]!, /stub_load = Queue_\(\[\.success\(/);
+    assert.match(source, /stub_save = Queue_\(\[\.failure\(NoteStoreError\.offline\), \.success\(\(\)\)\]\)/);
+});
+
+test("rejects bad sequences and result lists with clear errors", () => {
+    const bad = (from: string, to: string) => problems(editorFiles(editor.replace(from, to)));
+    const before = "before: [{ action: load }, { given: { title: Mine } }]";
+    assert.equal(bad("", ""), "");
+    assert.match(bad(before, "before: [{ action: reload }]"), /save case 1: before step 1: reload is not an action/);
+    assert.match(bad(before, "before: [{ action: load, in: [1] }]"), /save case 1: before step 1: load takes 0 input\(s\), got 1/);
+    assert.match(bad(before, "before: [{ given: { titel: Mine } }]"), /save case 1: before step 1: given\.titel is not a field/);
+    assert.match(bad(before, "before: [{ given: { title: [1] } }]"), /save case 1: before step 1: given\.title: /);
+    assert.match(bad(before, "before: [{ given: {} }]"), /before\.0\.given: sets no field/);
+    assert.match(bad(before, "before: [{ wait: 1 }]"), /before\.0: expected \{ action, in \} or \{ given \}/);
+    assert.match(bad(before, "before: []"), /before: /);
+    assert.match(bad(", { NoteStore.load: [] }, { NoteStore.save", ", { NoteStore.save"), /save case 1: stub NoteStore\.load lists 2 results, but calls names it 1 time\(s\)/);
+    assert.match(bad(", { out: { title: Old, body: Theirs } }]", "]"), /expected \{ out \}, \{ error \} or a list of two or more/);
+    assert.match(bad("{ out: { title: Old, body: Theirs } }", "{ out: { title: Old } }"), /save case 1: stub NoteStore\.load result 2: body/);
+    assert.match(bad("{ out: { title: Old, body: Theirs } }", "{}"), /save case 1: stub NoteStore\.load result 2 needs exactly one of out or error/);
+    assert.match(bad("{ out: { title: Old, body: Theirs } }", "{ error: Full }"), /Full is not listed in errors of NoteStore\.load/);
+});
+
+test("rejects given beside before, and result lists that never change", () => {
+    const bad = (from: string, to: string) => problems(editorFiles(editor.replace(from, to)));
+    assert.match(
+        bad("      - name: keeps what another device changed\n", "      - name: keeps what another device changed\n        given: { title: Mine }\n"),
+        /save case 1: put given in before, after the step it follows/,
+    );
+    assert.match(
+        bad("{ out: { title: Old, body: Theirs } }]", "{ out: { body: Old, title: Old } }]"),
+        /save case 1: stub NoteStore\.load lists identical results, so give one/,
+    );
+    assert.match(bad("[{ error: Offline }, {}]", "[{}, {}]"), /stub NoteStore\.save lists identical results/);
+});
+
+test("explains sequences to the model only when a view model has them", async () => {
+    const prompts: string[] = [];
+    const generate: Generate = async (request) => {
+        prompts.push(request.prompt);
+        await generator()(request);
+    };
+    const sentence = /`before` steps run first on the same view model/;
+    await build(loadProject(fixture(editorFiles())), { generate, test: passing });
+    assert.match(prompts.at(-1)!, sentence);
+    await build(loadProject(fixture(todoFiles())), { generate, test: passing });
+    assert.doesNotMatch(prompts.at(-1)!, sentence);
+});
+
+test("an earlier step tells two otherwise equal cases apart", () => {
+    const cart = (second: string) => `state: Cart
+fields: { count: Int }
+actions:
+  add:
+    cases:
+      - { before: [{ given: { count: 1 } }], expect: { count: 2 } }
+      - { before: [{ given: { count: ${second} } }], expect: { count: 3 } }
+`;
+    assert.equal(problems({ "spec/state/Cart.yaml": cart("2") }), "");
+    assert.match(problems({ "spec/state/Cart.yaml": cart("1") }), /contradicts an earlier case/);
+});
+
+test("real Swift fails view models that skip the re-read, overwrite it or drop edits", { timeout: 15 * 60_000 }, async () => {
+    const root = fixture(editorFiles());
+    rmSync(join(root, "spec/logic/Pricing.yaml"));
+    rmSync(join(root, "spec/state/Cart.yaml"));
+    const take = "title = note.title; body = note.body";
+    const merge = `Note(title: title == base.title ? latest.title : title, body: body == base.body ? latest.body : body)`;
+    const reread = "guard let latest = try? await noteStore.load() else { return }";
+    const keep = `if title == base.title { title = latest.title }
+        if body == base.body { body = latest.body }
+        base = latest`;
+    const editorState = (save: string, refresh = `${reread}\n        ${keep}`) =>
+        swiftState(
+            "EditorState",
+            [["noteStore", "NoteStore"]],
+            [["title", "String", '""'], ["body", "String", '""']],
+            `    private var base = Note(title: "", body: "")
+    public func load() async {
+        guard let note = try? await noteStore.load() else { return }
+        base = note; ${take}
+    }
+    public func save() async {
+        ${save}
+    }
+    public func refresh() async {
+        ${refresh}
+    }`,
+        );
+    const save = `${reread}\n        try? await noteStore.save(note: ${merge})`;
+    const run = (versions: string[], prompts: string[] = []) =>
+        build(loadProject(root), {
+            generate: async ({ directory, prompt }) => {
+                prompts.push(prompt);
+                write(directory, "swift/Sources/Demo/State/EditorState.swift", versions[prompts.length - 1]!);
+            },
+        });
+
+    const wrong = [
+        editorState("try? await noteStore.save(note: Note(title: title, body: body))"),
+        editorState(`${reread}\n        _ = latest\n        try? await noteStore.save(note: Note(title: title, body: body))`),
+        editorState(save, `${reread}\n        let note = latest\n        base = note; ${take}`),
+    ];
+    const prompts: string[] = [];
+    await assert.rejects(run(wrong, prompts), /Nothing was saved[\s\S]*refresh: keeps unsaved edits/);
+    assert.match(prompts[1]!, /save: keeps what another device changed/);
+    assert.match(prompts[2]!, /save: keeps what another device changed/);
+    const dropsBody = editorState(`${reread}\n        try? await noteStore.save(note: ${merge.replace(/body: body ==.*\)$/, "body: latest.body)")})`);
+    const ignoresTitle = editorState(save, `${reread}\n        ${keep.replace("if title == base.title { title = latest.title }\n        ", "")}`);
+    assert.notEqual(dropsBody, editorState(save));
+    assert.notEqual(ignoresTitle, editorState(save));
+    const later: string[] = [];
+    await assert.rejects(run([dropsBody, ignoresTitle, ignoresTitle], later), /Nothing was saved[\s\S]*refresh: takes a remote title change/);
+    assert.match(later[1]!, /save: keeps a body edit/);
+    assert.equal(existsSync(join(root, "swift")), false);
+    assert.equal(await run([editorState(save)]), true);
+});
