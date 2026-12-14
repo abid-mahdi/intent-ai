@@ -685,6 +685,17 @@ actions:
         stubs:
           NoteStore.load: [{ out: { title: Old, body: Old } }, { out: { title: Old, body: Theirs } }]
         calls: [{ NoteStore.load: [] }, { NoteStore.load: [] }, { NoteStore.save: [{ title: Mine, body: Theirs }] }]
+      - name: keeps the edit for a retry after a failed save
+        before: [{ action: load }, { given: { title: Mine } }, { action: save }]
+        stubs:
+          NoteStore.load: { out: { title: Old, body: Old } }
+          NoteStore.save: [{ error: Offline }, {}]
+        calls:
+          - { NoteStore.load: [] }
+          - { NoteStore.load: [] }
+          - { NoteStore.save: [{ title: Mine, body: Old }] }
+          - { NoteStore.load: [] }
+          - { NoteStore.save: [{ title: Mine, body: Old }] }
   refresh:
     cases:
       - name: keeps unsaved edits
@@ -708,6 +719,7 @@ test("emits earlier steps and successive stub results", () => {
     assert.match(save, /noteStore_fake\.stub_load = Queue_\(\[\.success\(Note\(title: "Old", body: "Old"\)\), \.success\(Note\(title: "Old", body: "Theirs"\)\)\]\)/);
     assert.match(save, /await model_\.load\(\)\n {8}model_\.title = "Mine"\n {8}await model_\.save\(\)\n/);
     assert.match(source.split("func load_1")[1]!.split("@Test")[0]!, /stub_load = Queue_\(\[\.success\(/);
+    assert.match(source, /stub_save = Queue_\(\[\.failure\(NoteStoreError\.offline\), \.success\(\(\)\)\]\)/);
 });
 
 test("rejects bad sequences and result lists with clear errors", () => {
