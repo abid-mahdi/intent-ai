@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "A compiler from structured specs to application code.",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "bin": {
     "intent": "dist/src/cli.js"
