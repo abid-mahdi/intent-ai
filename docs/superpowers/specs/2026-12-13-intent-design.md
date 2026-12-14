@@ -75,7 +75,8 @@ A screen spec is optional. For a screen that needs the app's design tokens or cu
 
 1. Put the view in the app, or any target that imports the generated library. `swift/Sources/<app>` and `swift/Tests/<app>Tests` accept no other files.
 2. The app's compiler ties it to the view model: a wrong property or method name, or a wrong type, fails the app build. `intent build` and `intent check` never see the view.
-3. To replace a generated view, copy it out first, `git restore` it if it was edited, then delete its screen spec and run `intent build`. The build removes the generated file without calling a model, and other components keep their fingerprints.
+3. To replace a generated view, copy it out first, remove the copy's "Generated" header and add the app's module import if it needs one. `git restore` the original if it was edited, then delete its screen spec and run `intent build`. The build removes the generated file without calling a model (tests still run), and other components keep their fingerprints.
+4. Leaving the spec out drops its state and tap checks, the rule that screens use only state, logic and models, and the instructions to the model about the view's `init` and accessibility identifiers.
 
 Options weighed, against what already works (leaving the spec out):
 
