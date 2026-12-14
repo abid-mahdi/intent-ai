@@ -373,3 +373,265 @@ test("fixes the labels of a view's init, so regeneration cannot rename them", as
     await build(loadProject(fixture(view)), { generate, test: passing });
     assert.match(prompts.at(-1)!, /public init\(cart: CartState\)/);
 });
+
+const tasks = `service: TaskStore
+operations:
+  save:
+    input: { title: String }
+    output: UUID
+    errors: [Full]
+  clear: {}
+`;
+const todo = `state: Todo
+uses: [services.TaskStore]
+fields: { titles: "List<String>", lastId: UUID?, failed: Bool }
+actions:
+  add:
+    input: { title: String }
+    rules: [save the title]
+    cases:
+      - name: keeps the id
+        given: { failed: true }
+        in: [Milk]
+        stubs: { TaskStore.save: { out: 00000000-0000-0000-0000-000000000001 } }
+        expect: { lastId: 00000000-0000-0000-0000-000000000001, titles: [Milk] }
+        calls: [{ TaskStore.save: [Milk] }]
+      - name: reports a full store
+        in: [Eggs]
+        stubs: { TaskStore.save: { error: Full } }
+        expect: { failed: true }
+        calls: [{ TaskStore.save: [Eggs] }]
+  reset:
+    rules: [clear the store]
+    cases:
+      - calls: [{ TaskStore.clear: [] }]
+`;
+const todoFiles = (content = todo) => ({ "spec/services/TaskStore.yaml": tasks, "spec/state/Todo.yaml": content });
+const todoTests = "swift/Tests/DemoTests/TodoStateTests.swift";
+
+test("emits fake services and tests from state cases, without a model", async () => {
+    const root = fixture(todoFiles());
+    const calls: string[] = [];
+    let expected = 0;
+    await build(loadProject(root), {
+        generate: generator(calls),
+        test: async (_, count) => ((expected = count), { ok: true, output: "" }),
+    });
+    assert.equal(expected, 5);
+    assert.equal(calls.length, 3);
+    const source = readFileSync(join(root, todoTests), "utf8");
+    assert.match(source, /struct TaskStore_Fake: TaskStore \{/);
+    assert.match(source, /func save\(title: String\) async throws -> UUID \{/);
+    assert.match(source, /taskStore_fake\.stub_save = \.failure\(TaskStoreError\.full\)/);
+    assert.match(source, /let model_ = TodoState\(taskStore: taskStore_fake\)\n {8}model_\.failed = true\n {8}await model_\.add\(title: "Milk"\)/);
+    assert.match(source, /let titles_expected: \[String\] = \["Milk"\]\n {8}#expect\(model_\.titles == titles_expected\)/);
+    assert.match(source, /== \[\.taskStore_save\(title: "Eggs"\)\]/);
+    assert.match(source, /== \[\.taskStore_clear\]/);
+    assert.equal((await check(loadProject(root), async (_, count) => ({ ok: count === 5, output: "" }))).tests, 5);
+});
+
+test("rejects bad or clashing state cases with clear errors", () => {
+    const bad = (from: string, to: string) => problems(todoFiles(todo.replace(from, to)));
+    assert.equal(bad("", ""), "");
+    assert.match(bad("given: { failed: true }", "given: { fail: true }"), /add case 1: given\.fail is not a field/);
+    assert.match(bad("expect: { failed: true }", "expect: { failed: yes please }"), /add case 2: expect\.failed: /);
+    assert.match(bad("in: [Milk]", "in: []"), /add case 1: expected 1 input\(s\), got 0/);
+    assert.match(bad("TaskStore.save: { error: Full }", "TaskStore.load: { error: Full }"), /add case 2: TaskStore\.load is not an operation of a used service/);
+    assert.match(bad("error: Full }", "error: Offline }"), /add case 2: Offline is not listed in errors of TaskStore\.save/);
+    assert.match(bad("{ error: Full }", "{}"), /add case 2: stub TaskStore\.save needs exactly one of out or error/);
+    assert.match(bad("out: 00000000-0000-0000-0000-000000000001 }", "out: nope }"), /add case 1: stub TaskStore\.save: /);
+    assert.match(bad("    cases:\n      - calls", "    cases:\n      - stubs: { TaskStore.clear: { out: 1 } }\n        calls"), /stub TaskStore\.clear returns nothing, so give it only an error/);
+    assert.match(bad("TaskStore.save: [Eggs]", "TaskStore.save: []"), /add case 2: TaskStore\.save takes 1 argument\(s\), got 0/);
+    assert.match(bad("TaskStore.save: [Eggs]", "TaskStore.save: [[1]]"), /add case 2: TaskStore\.save title: /);
+    assert.match(bad("        stubs: { TaskStore.save: { error: Full } }\n", ""), /add case 2: TaskStore\.save returns a value, so add a stub for it/);
+    assert.match(bad("reports a full store", "keeps the id"), /add case 2: another case is already named "keeps the id"/);
+    assert.match(
+        bad("  reset:", "      - { in: [Eggs], stubs: { TaskStore.save: { error: Full } }, expect: { failed: false }, calls: [{ TaskStore.save: [Eggs] }] }\n  reset:"),
+        /add case 3: contradicts an earlier case/,
+    );
+    assert.match(bad("      - calls: [{ TaskStore.clear: [] }]", "      - name: nothing"), /needs expect or calls/);
+});
+
+test("adding cases regenerates only that view model", async () => {
+    const without = todo.replace(/ {4}cases:\n(?: {6}.*\n| {8}.*\n)+/g, "");
+    const root = fixture(todoFiles(without));
+    await build(loadProject(root), { generate: generator(), test: passing });
+    assert.equal(existsSync(join(root, todoTests)), false);
+    write(root, "spec/state/Todo.yaml", todo);
+    assert.deepEqual(makePlan(loadProject(root)).steps.filter((s) => s.reason).map((s) => s.component.id), ["state.Todo"]);
+});
+
+// Written by the release before state cases. It must never change, or upgrading regenerates code.
+const oldLock = `version: 1
+scaffold:
+  swift/Package.swift: 6aa087c87134327b
+  swift/Sources/Demo/Module.swift: 8ad9e534f78816a5
+  swift/Tests/DemoTests/Support.swift: 47b663b03dd24276
+components:
+  services.Greeter:
+    spec: dae3993e4f4bc2fa
+    interface: 6a0bf42f6e51c2b7
+    deps: {}
+    files:
+      swift/Sources/Demo/Services/Greeter.swift: 506cf05c92aab5bd
+      swift/Sources/Demo/Services/GreeterError.swift: 1aa9adbeb092a0d2
+  state.Cart:
+    spec: 747d717542838338
+    interface: 6f24a8cf77ea9d6b
+    deps:
+      services.Greeter: 6a0bf42f6e51c2b7
+    model: m
+    files:
+      swift/Sources/Demo/State/CartState.swift: 52fae4b29782076b
+`;
+
+test("an existing project without state cases keeps its fingerprints", async () => {
+    const root = fixture({
+        "spec/services/Greeter.yaml": "service: Greeter\noperations:\n  greet:\n    input: { name: String }\n    output: String\n    errors: [Offline]\n",
+        "spec/state/Cart.yaml": "state: Cart\nuses: [services.Greeter]\nfields: { note: String }\nactions:\n  hello:\n    input: { name: String }\n    rules: [greet the name]\n",
+    });
+    rmSync(join(root, "spec/logic/Pricing.yaml"));
+    await build(loadProject(root), { generate: generator(), test: passing });
+    assert.equal(readFileSync(join(root, "intent.lock"), "utf8"), `# Written by intent. Do not edit.\n${oldLock}`);
+});
+
+test("fields and services named like test locals do not clash with them", async () => {
+    const root = fixture({
+        "spec/services/Model.yaml": "service: Model\noperations:\n  ping: {}\n",
+        "spec/state/Todo.yaml": `state: Todo
+uses: [services.Model]
+fields: { log: Int, model: Int, calls: Int }
+actions:
+  go:
+    cases:
+      - expect: { log: 1, model: 2, calls: 3 }
+        calls: [{ Model.ping: [] }]
+`,
+    });
+    await build(loadProject(root), { generate: generator(), test: passing });
+    const body = readFileSync(join(root, todoTests), "utf8").split("func go_1")[1]!;
+    const locals = [...body.matchAll(/^ {8}(?:let|var) (\w+)/gm)].map((m) => m[1]);
+    assert.equal(locals.length, 7);
+    assert.equal(new Set(locals).size, locals.length, locals.join());
+});
+
+test("rejects cases that check nothing and stubs that are never called", () => {
+    const counter = (body: string) => problems({ "spec/state/Cart.yaml": `state: Cart\nfields: { count: Int }\nactions:\n  go:\n    cases:\n      - ${body}\n` });
+    assert.equal(counter("{ expect: { count: 0 } }"), "");
+    assert.match(counter("{ calls: [] }"), /go case 1: checks nothing, so expect a field/);
+    assert.match(problems(todoFiles(todo.replace("calls: [{ TaskStore.save: [Eggs] }]", "calls: []"))), /add case 2: stub TaskStore\.save is never called/);
+});
+
+test("a field named like an object method is not a contradiction", () => {
+    const cart = `state: Cart
+fields: { count: Int, constructor: Int }
+actions:
+  go:
+    cases:
+      - expect: { count: 1 }
+      - expect: { constructor: 1 }
+`;
+    assert.equal(problems({ "spec/state/Cart.yaml": cart }), "");
+});
+
+test("asks for service calls in rule order, only when there are cases", async () => {
+    const prompts: string[] = [];
+    const generate: Generate = async (request) => {
+        prompts.push(request.prompt);
+        await generator()(request);
+    };
+    await build(loadProject(fixture(todoFiles())), { generate, test: passing });
+    assert.match(prompts.at(-1)!, /Call services one at a time, in the order the rules give/);
+    await build(loadProject(fixture()), { generate, test: passing });
+    assert.doesNotMatch(prompts.at(-1)!, /one at a time/);
+});
+
+const swiftState = (name: string, services: [string, string][], fields: [string, string, string][], methods: string): string => {
+    const injected = services.map(([label, type]) => `${label}: any ${type}`);
+    const stored = fields.map(([field, type, value]) => `${field}: ${type} = ${value}`);
+    return `import Foundation
+import Observation
+
+@MainActor @Observable public final class ${name} {
+${fields.map(([field, type]) => `    public var ${field}: ${type}`).join("\n")}
+${services.map(([label, type]) => `    private let ${label}: any ${type}`).join("\n")}
+    public init(${[...injected, ...stored].join(", ")}) {
+${[...services, ...fields].map(([field]) => `        self.${field} = ${field}`).join("\n")}
+    }
+${methods}
+}
+`;
+};
+
+test("the emitted fakes and tests compile and run with real Swift", { timeout: 15 * 60_000 }, async () => {
+    const root = fixture({
+        "spec/models/Todo.yaml": "model: Todo\nfields: { title: String }\n",
+        "spec/services/TodoStore.yaml": `service: TodoStore
+uses: [models.Todo]
+operations:
+  save:
+    input: { todo: Todo }
+    output: UUID
+    errors: [Full]
+  clear:
+    errors: [Locked]
+`,
+        "spec/services/Haptics.yaml": "service: Haptics\noperations: {}\n",
+        "spec/state/TodoList.yaml": `state: TodoList
+uses: [models.Todo, services.TodoStore, services.Haptics]
+fields: { todos: "List<Todo>", lastId: UUID?, message: String }
+actions:
+  add:
+    input: { title: String }
+    cases:
+      - in: [Milk]
+        stubs: { TodoStore.save: { out: 00000000-0000-0000-0000-000000000001 } }
+        expect: { todos: [{ title: Milk }], lastId: 00000000-0000-0000-0000-000000000001 }
+        calls: [{ TodoStore.save: [{ title: Milk }] }]
+      - in: [Eggs]
+        stubs: { TodoStore.save: { error: Full } }
+        expect: { todos: [], lastId: null, message: Full }
+        calls: [{ TodoStore.save: [{ title: Eggs }] }]
+  clear:
+    cases:
+      - given: { todos: [{ title: Milk }] }
+        stubs: { TodoStore.clear: { error: Locked } }
+        expect: { todos: [{ title: Milk }] }
+        calls: [{ TodoStore.clear: [] }]
+`,
+        "spec/state/Buzzer.yaml": "state: Buzzer\nuses: [services.Haptics]\nfields: { count: Int }\nactions:\n  buzz:\n    cases:\n      - expect: { count: 1 }\n",
+        "spec/state/Counter.yaml": "state: Counter\nfields: { count: Int }\nactions:\n  increment:\n    cases:\n      - expect: { count: 1 }\n",
+    });
+    rmSync(join(root, "spec/logic/Pricing.yaml"));
+    rmSync(join(root, "spec/state/Cart.yaml"));
+    const count: [string, string, string][] = [["count", "Int", "0"]];
+    const code: Record<string, string> = {
+        TodoListState: swiftState(
+            "TodoListState",
+            [["todoStore", "TodoStore"], ["haptics", "Haptics"]],
+            [["todos", "[Todo]", "[]"], ["lastId", "UUID?", "nil"], ["message", "String", '""']],
+            `    public func add(title: String) async {
+        let todo = Todo(title: title)
+        do {
+            lastId = try await todoStore.save(todo: todo)
+            todos.append(todo)
+        } catch {
+            message = "Full"
+        }
+    }
+    public func clear() async {
+        do {
+            try await todoStore.clear()
+            todos = []
+        } catch {}
+    }`,
+        ),
+        BuzzerState: swiftState("BuzzerState", [["haptics", "Haptics"]], count, "    public func buzz() { count += 1 }"),
+        CounterState: swiftState("CounterState", [], count, "    public func increment() { count += 1 }"),
+    };
+    const generate: Generate = async ({ directory, prompt }) => {
+        const file = /Write one Swift file: (\S+)/.exec(prompt)![1]!;
+        write(directory, file, code[basename(file, ".swift")]!);
+    };
+    assert.equal(await build(loadProject(root), { generate }), true);
+});

@@ -55,6 +55,18 @@ const common = { uses: strings, notes: text };
 const testCase = z
     .strictObject({ name: text, in: z.array(z.unknown()), out: z.unknown().optional(), error: typeName.optional() })
     .refine((c) => (c.out === undefined) !== (c.error === undefined), "needs exactly one of out or error");
+const stateCase = z
+    .strictObject({
+        name: text,
+        given: z.record(name, z.unknown()).optional(),
+        in: z.array(z.unknown()).optional(),
+        stubs: z.record(z.string(), z.strictObject({ out: z.unknown().optional(), error: typeName.optional() })).optional(),
+        expect: z.record(name, z.unknown()).optional(),
+        calls: z
+            .array(z.record(z.string(), z.array(z.unknown())).refine((call) => Object.keys(call).length === 1, "must name one operation"))
+            .optional(),
+    })
+    .refine((c) => c.calls !== undefined || Object.keys(c.expect ?? {}).length > 0, "needs expect or calls");
 const operation = z.strictObject({
     input,
     output: z.string(),
@@ -73,7 +85,7 @@ const schemas = {
         ...common,
         state: typeName,
         fields: parameters,
-        actions: z.record(name, z.strictObject({ input, rules: strings })).default({}),
+        actions: z.record(name, z.strictObject({ input, rules: strings, cases: z.array(stateCase).min(1).optional() })).default({}),
     }),
     screens: z.strictObject({
         ...common,
@@ -110,6 +122,12 @@ const scalars: Record<string, z.ZodType> = {
 
 function numberLike(pattern: RegExp, message: string) {
     return z.custom<Num>((value) => value instanceof Num && pattern.test(value.raw), message);
+}
+
+export function canonical(_: string, value: unknown): unknown {
+    if (value instanceof Num) return { num: value.raw };
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
 export function parseType(source: string): Type {
@@ -181,6 +199,21 @@ export const errorNames = (component: Component): string[] =>
         : [];
 export const declaredName = (c: Component): string => (c.layer === "state" ? `${c.name}State` : c.name);
 
+export const servicesUsed = (component: Component): string[] => [
+    ...new Set(component.uses.filter((id) => id.startsWith("services.")).map((id) => id.slice("services.".length))),
+];
+
+/** The operations a view model can call, keyed the way its cases name them. */
+export function operationsUsed(component: Component, components: Component[]) {
+    return new Map(
+        servicesUsed(component).flatMap((service) => {
+            const found = components.find((c) => c.id === `services.${service}`);
+            if (found?.layer !== "services") return [];
+            return Object.entries(found.spec.operations).map(([op, o]) => [[service, op].join("."), { ...o, service, op }] as const);
+        }),
+    );
+}
+
 function checkNames(components: Component[], problems: string[]): void {
     const owners = new Map<string, string>();
     for (const component of components) {
@@ -250,6 +283,75 @@ function checkTypes(component: Component, models: Map<string, ModelSpec>, proble
     }
 }
 
+function checkStateCases(
+    component: Component & { layer: "state" },
+    operations: ReturnType<typeof operationsUsed>,
+    models: Map<string, ModelSpec>,
+    problems: string[],
+): void {
+    const { fields, actions } = component.spec;
+    const same = (value: unknown): string => JSON.stringify(value, canonical);
+    for (const [actionName, { input, cases = [] }] of Object.entries(actions)) {
+        cases.forEach((each, index) => {
+            const report = (message: string) => problems.push(`${component.id}: ${actionName} case ${index + 1}: ${message}`);
+            const verify = (what: string, type: string, value: unknown): void => {
+                const checked = valueSchema(parseType(type), models).safeParse(value);
+                if (!checked.success) report(`${what}: ${describe(checked.error)}`);
+            };
+            const verifyAll = (types: Record<string, string>, values: unknown[], prefix: string, miscounted: string): void => {
+                const entries = Object.entries(types);
+                if (values.length !== entries.length) report(`${miscounted}, got ${values.length}`);
+                else entries.forEach(([field, type], position) => verify(`${prefix}${field}`, type, values[position]));
+            };
+
+            verifyAll(input, each.in ?? [], "", `expected ${Object.keys(input).length} input(s)`);
+            for (const [section, values] of [["given", each.given], ["expect", each.expect]] as const) {
+                for (const [field, value] of Object.entries(values ?? {})) {
+                    if (Object.hasOwn(fields, field)) verify(`${section}.${field}`, fields[field]!, value);
+                    else report(`${section}.${field} is not a field`);
+                }
+            }
+            for (const [key, { out, error }] of Object.entries(each.stubs ?? {})) {
+                const operation = operations.get(key);
+                if (!operation) {
+                    report(`${key} is not an operation of a used service`);
+                    continue;
+                }
+                if (operation.output === undefined) {
+                    if (!error || out !== undefined) report(`stub ${key} returns nothing, so give it only an error`);
+                } else if ((out === undefined) === (error === undefined)) report(`stub ${key} needs exactly one of out or error`);
+                else if (out !== undefined) verify(`stub ${key}`, operation.output, out);
+                if (error && !operation.errors.includes(error)) report(`${error} is not listed in errors of ${key}`);
+            }
+            for (const [key, args] of (each.calls ?? []).flatMap((call) => Object.entries(call))) {
+                const operation = operations.get(key);
+                if (!operation) {
+                    report(`${key} is not an operation of a used service`);
+                    continue;
+                }
+                const count = Object.keys(operation.input).length;
+                verifyAll(operation.input, args, `${key} `, `${key} takes ${count} argument(s)`);
+                if (operation.output !== undefined && !each.stubs?.[key]) report(`${key} returns a value, so add a stub for it`);
+            }
+
+            const called = new Set((each.calls ?? []).flatMap(Object.keys));
+            for (const key of Object.keys(each.stubs ?? {})) {
+                if (operations.has(key) && !called.has(key)) report(`stub ${key} is never called; add it to calls or remove the stub`);
+            }
+            if (!operations.size && !Object.keys(each.expect ?? {}).length) report("checks nothing, so expect a field");
+
+            const earlier = cases.slice(0, index);
+            if (each.name !== undefined && earlier.some((e) => e.name === each.name)) report(`another case is already named "${each.name}"`);
+            const setup = (c: typeof each) => same([c.given ?? {}, c.in ?? [], c.stubs ?? {}]);
+            const contradicts = (e: typeof each) =>
+                setup(e) === setup(each) &&
+                (same(e.calls ?? []) !== same(each.calls ?? []) ||
+                    Object.entries(each.expect ?? {}).some(([f, v]) => Object.hasOwn(e.expect ?? {}, f) && same(e.expect![f]) !== same(v)));
+            if (earlier.some(contradicts)) report("contradicts an earlier case");
+        });
+    }
+}
+
 function checkBehaviour(component: Component, models: Map<string, ModelSpec>, problems: string[]): void {
     if (component.layer === "logic") {
         for (const [operationName, { input, output, errors, cases }] of Object.entries(component.spec.operations)) {
@@ -298,6 +400,7 @@ export function loadProject(root: string): Project {
     components.forEach((c) => checkTypes(c, models, problems));
     fail(problems);
     components.forEach((c) => checkBehaviour(c, models, problems));
+    for (const c of components) if (c.layer === "state") checkStateCases(c, operationsUsed(c, components), models, problems);
     fail(problems);
     return { root, config: config.data, components, models };
 }

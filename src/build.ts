@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
-import { Num, numbered, type Component, type Project } from "./spec.js";
+import { canonical, numbered, type Component, type Project } from "./spec.js";
 import { managedDirs, mechanical, prompt as swiftPrompt, scaffold, sourcePath, tests, type Files } from "./swift.js";
 
 export type Result = { ok: boolean; output: string };
@@ -96,12 +96,6 @@ function surface(c: Component): unknown {
     return [c.name, c.uses.filter((id) => id.startsWith("state."))];
 }
 
-function canonical(_: string, value: unknown): unknown {
-    if (value instanceof Num) return { num: value.raw };
-    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
-}
-
 /** Key order means nothing, except where it reaches generated Swift. `surface` keeps that order. */
 export const specHash = (component: Component): string =>
     hash(JSON.stringify(component.spec, canonical) + JSON.stringify(surface(component)));
@@ -148,7 +142,7 @@ export function makePlan(project: Project) {
         }
     }
 
-    // Views and view models are only compile-checked, so their kept code expires when anything below them changes.
+    // Views are only compile-checked and view models only as far as their cases, so their kept code expires when anything below them changes.
     const lineage = new Map<string, string>();
     for (const c of components) lineage.set(c.id, hash(JSON.stringify([specHash(c), c.uses.map((id) => lineage.get(id))])));
 
@@ -170,8 +164,9 @@ export function makePlan(project: Project) {
             else if (changed.length) reason = `interface of ${changed.join(", ")} changed`;
             else if (!previous.files[source]) reason = "no code recorded";
         }
-        const operations = component.layer === "logic" ? Object.values(component.spec.operations) : [];
-        const testCount = operations.reduce((total, o) => total + o.cases.length, 0);
+        const behaviours =
+            component.layer === "logic" ? component.spec.operations : component.layer === "state" ? component.spec.actions : {};
+        const testCount = Object.values(behaviours).reduce((total, b) => total + (b.cases?.length ?? 0), 0);
         const interfaceChanged = previous?.interface !== interfaceHash;
         const unverified = component.layer === "state" || component.layer === "screens";
         const cacheKey = hash(
