@@ -72,7 +72,7 @@ function logicTests(project: Project, component: Component & { layer: "logic" })
 /** Fakes that record calls, then one test per case. Spec names have no "_", so these names cannot clash. */
 function stateTests(project: Project, component: Component & { layer: "state" }): string[] {
     const { fields, actions } = component.spec;
-    const cases = Object.entries(actions).flatMap(([action, a]) => (a.cases ?? []).map((each, index) => ({ action, a, each, index })));
+    const cases = Object.entries(actions).flatMap(([action, a]) => (a.cases ?? []).map((each, index) => ({ action, each, index })));
     if (!cases.length) return [];
     const operations = operationsUsed(component, project.components);
     const services = servicesUsed(component);
@@ -82,15 +82,23 @@ function stateTests(project: Project, component: Component & { layer: "state" })
             .map(([key, type], position) => `${key}: ${literal(values[position], type)}`)
             .join(", ");
     const callCase = (key: string): string => lowerFirst(key.replace(".", "_"));
+    // Operations given a list of results anywhere need a queue; the rest keep a plain result.
+    const queued = new Set(cases.flatMap(({ each }) => Object.entries(each.stubs ?? {}).flatMap(([key, r]) => (Array.isArray(r) ? [key] : []))));
 
     const fakes = services.map((service) => {
         const own = [...operations].filter(([, o]) => o.service === service);
-        const stubs = own.map(([, o]) => `        var stub_${o.op}: Result<${o.output ? typeOf(o.output) : "Void"}, any Error>?`);
+        const stubs = own.map(([key, o]) => {
+            const value = o.output ? typeOf(o.output) : "Void";
+            return `        var stub_${o.op}: ${queued.has(key) ? `Queue_<${value}>` : `Result<${value}, any Error>`}?`;
+        });
         const methods = own.map(([key, o]) => {
             const passed = Object.keys(o.input).map((input) => `${input}: ${input}`).join(", ");
+            const [bind, value] = queued.has(key) ? [`result_ = await stub_${o.op}?.next()`, "result_"] : [`stub_${o.op}`, `stub_${o.op}`];
             const result = o.output
-                ? `            guard let stub_${o.op} else { throw Unstubbed_() }\n            return try stub_${o.op}.get()`
-                : `            try stub_${o.op}?.get()`;
+                ? `            guard let ${bind} else { throw Unstubbed_() }\n            return try ${value}.get()`
+                : queued.has(key)
+                  ? `            try await stub_${o.op}?.next()?.get()`
+                  : `            try stub_${o.op}?.get()`;
             return `        func ${o.op}(${parameterList(o.input)}) async throws${o.output ? ` -> ${typeOf(o.output)}` : ""} {
             await log_.add(.${callCase(key)}${passed && `(${passed})`})
 ${result}
@@ -108,26 +116,37 @@ ${result}
               `    enum Call_: Equatable {\n${recorded.join("\n")}\n    }`,
               `    actor Log_ {\n        var calls: [Call_] = []\n        func add(_ call: Call_) { calls.append(call) }\n    }`,
               ...([...operations.values()].some((o) => o.output) ? [`    struct Unstubbed_: Error {}`] : []),
+              ...(queued.size ? [resultQueue] : []),
           ]
         : [];
 
-    const tests = cases.map(({ action, a, each, index }) => {
+    const tests = cases.map(({ action, each, index }) => {
         const lines = recorded.length ? ["let log_ = Log_()"] : [];
         for (const service of services) {
             const own = [...operations].filter(([, o]) => o.service === service);
             const stubbed = own.filter(([key]) => each.stubs?.[key]);
             lines.push(`${stubbed.length ? "var" : "let"} ${lowerFirst(service)}_fake = ${service}_Fake(${own.length ? "log_: log_" : ""})`);
             for (const [key, o] of stubbed) {
-                const { out, error } = each.stubs![key]!;
-                const result = error ? `.failure(${service}Error.${lowerFirst(error)})` : `.success(${literal(out, o.output!)})`;
-                lines.push(`${lowerFirst(service)}_fake.stub_${o.op} = ${result}`);
+                const results = [each.stubs![key]!].flat().map(({ out, error }) => {
+                    if (error) return `.failure(${service}Error.${lowerFirst(error)})`;
+                    return `.success(${o.output ? literal(out, o.output) : "()"})`;
+                });
+                const value = queued.has(key) ? `Queue_([${results.join(", ")}])` : results[0];
+                lines.push(`${lowerFirst(service)}_fake.stub_${o.op} = ${value}`);
             }
         }
         const injected = services.map((service) => `${lowerFirst(service)}: ${lowerFirst(service)}_fake`).join(", ");
         lines.push(`let model_ = ${declaredName(component)}(${injected})`);
         const stated = (values: Record<string, unknown> = {}) => Object.entries(fields).filter(([field]) => Object.hasOwn(values, field));
-        for (const [field, type] of stated(each.given)) lines.push(`model_.${field} = ${literal(each.given![field], type)}`);
-        lines.push(`await model_.${action}(${labelled(a.input, each.in ?? [])})`);
+        const assign = (values: Record<string, unknown> = {}) =>
+            stated(values).forEach(([field, type]) => lines.push(`model_.${field} = ${literal(values[field], type)}`));
+        const perform = (name: string, values: unknown[] = []) => lines.push(`await model_.${name}(${labelled(actions[name]!.input, values)})`);
+        assign(each.given);
+        for (const earlier of each.before ?? []) {
+            if ("given" in earlier) assign(earlier.given);
+            else perform(earlier.action, earlier.in);
+        }
+        perform(action, each.in);
         for (const [field, type] of stated(each.expect)) {
             lines.push(`let ${field}_expected: ${typeOf(type)} = ${literal(each.expect![field], type)}`, `#expect(model_.${field} == ${field}_expected)`);
         }
@@ -145,6 +164,13 @@ ${result}
     });
     return [...support, ...fakes, ...tests];
 }
+
+/** Gives one result per call, then repeats the last, so a single result still answers every call. */
+const resultQueue = `    actor Queue_<Value: Sendable> {
+        var results: [Result<Value, any Error>]
+        init(_ results: [Result<Value, any Error>]) { self.results = results }
+        func next() -> Result<Value, any Error>? { results.count > 1 ? results.removeFirst() : results.first }
+    }`;
 
 const testSupport = `${header}import Foundation
 
