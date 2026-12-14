@@ -1,0 +1,26 @@
+state: TodoList
+uses: [models.Todo, logic.Title, services.TodoStore]
+fields:
+  todos: List<Todo>
+  message: String
+actions:
+  add:
+    input: { text: String }
+    rules:
+      - clean text with Title.clean; if that fails, set message to "Enter a title" and stop
+      - save a new todo, not done, with TodoStore.save
+      - if saving fails, set message to "List is full" and stop
+      - append the todo and set message to empty
+    cases:
+      - name: adds a cleaned title
+        in: ["  Milk "]
+        expect: { todos: [{ title: Milk, done: false }], message: "" }
+        calls: [{ TodoStore.save: [{ title: Milk, done: false }] }]
+      - name: reports a full store
+        in: [Eggs]
+        stubs: { TodoStore.save: { error: Full } }
+        expect: { todos: [], message: List is full }
+        calls: [{ TodoStore.save: [{ title: Eggs, done: false }] }]
+      - name: saves nothing for a blank title
+        in: ["  "]
+        expect: { todos: [], message: Enter a title }

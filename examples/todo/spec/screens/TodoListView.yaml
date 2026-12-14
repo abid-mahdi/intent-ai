@@ -1,0 +1,8 @@
+view: TodoListView
+uses: [models.Todo, state.TodoList]
+states:
+  empty: { shows: [titleField, addButton, emptyText] }
+  filled: { shows: [titleField, addButton, todoList], hides: [emptyText] }
+actions:
+  - { tap: addButton, from: empty, to: filled }
+layout: titleField and addButton above the list; show message when it is not empty
