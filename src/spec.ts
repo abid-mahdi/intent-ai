@@ -209,7 +209,7 @@ export function operationsUsed(component: Component, components: Component[]) {
         servicesUsed(component).flatMap((service) => {
             const found = components.find((c) => c.id === `services.${service}`);
             if (found?.layer !== "services") return [];
-            return Object.entries(found.spec.operations).map(([op, o]) => [`${service}.${op}` as string, { ...o, service, op }] as const);
+            return Object.entries(found.spec.operations).map(([op, o]) => [[service, op].join("."), { ...o, service, op }] as const);
         }),
     );
 }
@@ -318,7 +318,7 @@ function checkStateCases(
                     continue;
                 }
                 if (operation.output === undefined) {
-                    if (!error || out !== undefined) report(`stub ${key} returns nothing, so give it an error`);
+                    if (!error || out !== undefined) report(`stub ${key} returns nothing, so give it only an error`);
                 } else if ((out === undefined) === (error === undefined)) report(`stub ${key} needs exactly one of out or error`);
                 else if (out !== undefined) verify(`stub ${key}`, operation.output, out);
                 if (error && !operation.errors.includes(error)) report(`${error} is not listed in errors of ${key}`);
@@ -334,13 +334,19 @@ function checkStateCases(
                 if (operation.output !== undefined && !each.stubs?.[key]) report(`${key} returns a value, so add a stub for it`);
             }
 
+            const called = new Set((each.calls ?? []).flatMap(Object.keys));
+            for (const key of Object.keys(each.stubs ?? {})) {
+                if (operations.has(key) && !called.has(key)) report(`stub ${key} is never called; add it to calls or remove the stub`);
+            }
+            if (!operations.size && !Object.keys(each.expect ?? {}).length) report("checks nothing, so expect a field");
+
             const earlier = cases.slice(0, index);
             if (each.name !== undefined && earlier.some((e) => e.name === each.name)) report(`another case is already named "${each.name}"`);
             const setup = (c: typeof each) => same([c.given ?? {}, c.in ?? [], c.stubs ?? {}]);
             const contradicts = (e: typeof each) =>
                 setup(e) === setup(each) &&
                 (same(e.calls ?? []) !== same(each.calls ?? []) ||
-                    Object.entries(each.expect ?? {}).some(([f, v]) => e.expect && f in e.expect && same(e.expect[f]) !== same(v)));
+                    Object.entries(each.expect ?? {}).some(([f, v]) => Object.hasOwn(e.expect ?? {}, f) && same(e.expect![f]) !== same(v)));
             if (earlier.some(contradicts)) report("contradicts an earlier case");
         });
     }

@@ -96,7 +96,8 @@ function stateTests(project: Project, component: Component & { layer: "state" })
 ${result}
         }`;
         });
-        return `    struct ${service}_Fake: ${service} {\n        let log_: Log_\n${stubs.join("\n")}\n\n${methods.join("\n\n")}\n    }`;
+        const members = own.length ? `\n        let log_: Log_\n${stubs.join("\n")}\n\n${methods.join("\n\n")}\n    ` : "";
+        return `    struct ${service}_Fake: ${service} {${members}}`;
     });
     const recorded = [...operations].map(([key, o]) => {
         const values = parameterList(o.input);
@@ -106,15 +107,16 @@ ${result}
         ? [
               `    enum Call_: Equatable {\n${recorded.join("\n")}\n    }`,
               `    actor Log_ {\n        var calls: [Call_] = []\n        func add(_ call: Call_) { calls.append(call) }\n    }`,
-              `    struct Unstubbed_: Error {}`,
+              ...([...operations.values()].some((o) => o.output) ? [`    struct Unstubbed_: Error {}`] : []),
           ]
         : [];
 
     const tests = cases.map(({ action, a, each, index }) => {
         const lines = recorded.length ? ["let log_ = Log_()"] : [];
         for (const service of services) {
-            const stubbed = [...operations].filter(([key, o]) => o.service === service && each.stubs?.[key]);
-            lines.push(`${stubbed.length ? "var" : "let"} ${lowerFirst(service)}_fake = ${service}_Fake(log_: log_)`);
+            const own = [...operations].filter(([, o]) => o.service === service);
+            const stubbed = own.filter(([key]) => each.stubs?.[key]);
+            lines.push(`${stubbed.length ? "var" : "let"} ${lowerFirst(service)}_fake = ${service}_Fake(${own.length ? "log_: log_" : ""})`);
             for (const [key, o] of stubbed) {
                 const { out, error } = each.stubs![key]!;
                 const result = error ? `.failure(${service}Error.${lowerFirst(error)})` : `.success(${literal(out, o.output!)})`;
@@ -192,7 +194,7 @@ Never read the current date, time zone or locale. Calendar arithmetic uses a Gre
         const fields = Object.entries(component.spec.fields).map(([name, type]) => `    public var ${name}: ${typeOf(type)}`);
         const actions = Object.entries(component.spec.actions).map(([name, a]) => `    public func ${name}(${parameterList(a.input)})`);
         const tested = Object.values(component.spec.actions).some((a) => a.cases)
-            ? "\nTests run the spec's cases against fake services. Never branch on a case's values or bend a rule to pass one. No action throws."
+            ? "\nTests run the spec's cases against fake services. Never branch on a case's values or bend a rule to pass one. No action throws. Call services one at a time, in the order the rules give."
             : "";
         const services = servicesUsed(component).map((service) => `\`${lowerFirst(service)}: any ${service}\``);
         const injected = services.length ? `${services.join(", ")} (stored privately, no defaults), then ` : "";

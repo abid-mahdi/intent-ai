@@ -39,7 +39,7 @@ add:
 2. `stubs` gives each service operation one result per case: `out`, or a listed `error`. An operation that returns nothing succeeds unless given an error, and one that returns a value needs a stub if it is called.
 3. `expect` checks only the fields it names. `calls` is every service call in order, so leaving it out means none.
 4. Without a model, the tool writes a recording fake per used service and one Swift Testing test per case.
-5. Unknown names, wrong types, repeated case names and contradicting cases are spec errors.
+5. Unknown names, wrong types, repeated case names, contradicting cases, stubs that are never called and cases that check nothing are spec errors.
 
 Cases are part of the spec's fingerprint. A spec without them keeps the fingerprint it had before.
 
