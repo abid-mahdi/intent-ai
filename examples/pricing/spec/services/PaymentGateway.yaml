@@ -1,7 +1,0 @@
-service: PaymentGateway
-operations:
-  charge:
-    input: { amount: Decimal }
-    output: UUID
-    errors: [Declined]
-notes: The app implements this against its payment provider.

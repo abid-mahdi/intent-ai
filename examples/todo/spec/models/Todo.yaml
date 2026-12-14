@@ -1,0 +1,4 @@
+model: Todo
+fields:
+  title: String
+  done: Bool

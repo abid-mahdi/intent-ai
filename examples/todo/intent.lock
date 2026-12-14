@@ -1,0 +1,50 @@
+# Written by intent. Do not edit.
+version: 1
+scaffold:
+  swift/Package.swift: 7618067c1bdd4d9e
+  swift/Sources/TodoDemo/Module.swift: 8ad9e534f78816a5
+  swift/Tests/TodoDemoTests/Support.swift: 47b663b03dd24276
+components:
+  models.Todo:
+    spec: 5f07639d849b0e70
+    interface: fa6d66255701a71a
+    deps: {}
+    files:
+      swift/Sources/TodoDemo/Models/Todo.swift: d83af647d7e1e19b
+  logic.Title:
+    spec: 3b3b36252ccc3ccb
+    interface: 63e0ce1da756bd38
+    deps: {}
+    model: claude-sonnet-5-5
+    files:
+      swift/Sources/TodoDemo/Logic/TitleError.swift: 093654a3ec1617c4
+      swift/Tests/TodoDemoTests/TitleTests.swift: 72cefbac1d60e49a
+      swift/Sources/TodoDemo/Logic/Title.swift: b567d099067785dc
+  services.TodoStore:
+    spec: 44e0da20f7b3501e
+    interface: c2650c17e6082b72
+    deps:
+      models.Todo: fa6d66255701a71a
+    files:
+      swift/Sources/TodoDemo/Services/TodoStore.swift: 5f0a6d15db276261
+      swift/Sources/TodoDemo/Services/TodoStoreError.swift: 9e9343f028151e47
+  state.TodoList:
+    spec: 3b77444f4f7b8ad8
+    interface: 44e6bc3be597023b
+    deps:
+      models.Todo: fa6d66255701a71a
+      logic.Title: 63e0ce1da756bd38
+      services.TodoStore: c2650c17e6082b72
+    model: claude-sonnet-5-5
+    files:
+      swift/Tests/TodoDemoTests/TodoListStateTests.swift: a66a04aa3c800164
+      swift/Sources/TodoDemo/State/TodoListState.swift: 6d7cc730c8e470e1
+  view.TodoListView:
+    spec: abf603c4d3bf79b0
+    interface: 7f7a374d2179b43e
+    deps:
+      models.Todo: fa6d66255701a71a
+      state.TodoList: 44e6bc3be597023b
+    model: claude-sonnet-5-5
+    files:
+      swift/Sources/TodoDemo/Screens/TodoListView.swift: be6ad0df344df923

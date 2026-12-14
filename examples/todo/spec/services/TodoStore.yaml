@@ -1,0 +1,7 @@
+service: TodoStore
+uses: [models.Todo]
+operations:
+  save:
+    input: { todo: Todo }
+    errors: [Full]
+notes: The app implements this with its own storage.

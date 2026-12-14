@@ -1,0 +1,13 @@
+logic: Title
+operations:
+  clean:
+    input: { text: String }
+    output: String
+    errors: [Empty]
+    rules:
+      - remove whitespace from both ends
+      - if nothing is left, Empty
+    cases:
+      - { name: trims the ends, in: ["  Milk  "], out: Milk }
+      - { name: keeps inner spaces, in: [Oat milk], out: Oat milk }
+      - { name: rejects blank, in: ["   "], error: Empty }
