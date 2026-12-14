@@ -69,6 +69,22 @@ Options weighed, smallest first:
 4. Both (chosen): covers all three, checked by ordinary tests.
 5. Policy keywords such as `merge:`, or prompt wording: a second language to learn, or nothing that enforces it.
 
+## Hand-written views
+
+A screen spec is optional. For a screen that needs the app's design tokens or custom components, leave the spec out and write the view by hand.
+
+1. Put the view in the app, or any target that imports the generated library. `swift/Sources/<app>` and `swift/Tests/<app>Tests` accept no other files.
+2. The app's compiler ties it to the view model: a wrong property or method name, or a wrong type, fails the app build. `intent build` and `intent check` never see the view.
+3. To replace a generated view, copy it out first, `git restore` it if it was edited, then delete its screen spec and run `intent build`. The build removes the generated file without calling a model, and other components keep their fingerprints.
+
+Options weighed, against what already works (leaving the spec out):
+
+1. Already works: no view is generated, and a hand-written view in the app is compile-checked against the real view model, tokens and components.
+2. Specs name components and tokens with signatures: the generated package cannot import the app, so it needs stubs that drift from the real ones, or a separate design system package and third-party dependencies.
+3. A generated view would still be checked only by compiling, so look and layout would still be fixed by hand.
+4. A "hand-written" mark: it would repeat what leaving the spec out does, and the app build already is the compile check.
+5. Chosen: document 1. No new feature.
+
 ## Build
 
 1. The tool writes the package, models, error enums and tests.
