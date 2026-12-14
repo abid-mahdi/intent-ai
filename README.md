@@ -1,6 +1,6 @@
 # Intent
 
-![Status: MVP](https://img.shields.io/badge/status-MVP-orange) ![Node 22+](https://img.shields.io/badge/node-22%2B-339933) ![Output: Swift 6](https://img.shields.io/badge/output-Swift%206-F05138)
+![Status: MVP](https://img.shields.io/badge/status-MVP-orange) ![Node 22+](https://img.shields.io/badge/node-22%2B-339933) ![Output: Swift 6](https://img.shields.io/badge/output-Swift%206-F05138) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **Write the spec. Get tested code.** Intent is a compiler from structured YAML specs to application code. The spec format is meant to be language-neutral; only Swift output works today.
 
@@ -74,7 +74,7 @@ node dist/src/cli.js build examples/todo   # regenerates it and runs all the tes
 - Only git review catches code and `intent.lock` edited together
 - No third-party dependencies, UI tests or random-input tests
 
-This is an MVP with no license yet. Details are in the [design notes](docs/superpowers/specs/2026-12-13-intent-design.md).
+This is an MVP, released under the [MIT license](LICENSE). Details are in the [design notes](docs/superpowers/specs/2026-12-13-intent-design.md).
 
 ## Built on the shoulders of
 - [PDD](https://github.com/promptdriven/pdd): prompts as source, content hashes to pick rebuilds
