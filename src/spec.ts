@@ -325,6 +325,8 @@ function checkStateCases(
             verifyAll(input, each.in ?? [], "", `expected ${Object.keys(input).length} input(s)`);
             verifyFields("given", each.given);
             verifyFields("expect", each.expect);
+            // A step such as a load would overwrite fields set before it.
+            if (each.before && each.given) report("put given in before, after the step it follows");
             (each.before ?? []).forEach((earlier, position) => {
                 const label = `before step ${position + 1}: `;
                 if ("given" in earlier) return verifyFields(`${label}given`, earlier.given);
@@ -351,6 +353,9 @@ function checkStateCases(
                 });
                 const count = (each.calls ?? []).filter((call) => Object.hasOwn(call, key)).length;
                 if (listed && count !== results.length) report(`stub ${key} lists ${results.length} results, but calls names it ${count} time(s)`);
+                if (listed && new Set(results.map(same)).size === 1) {
+                    report(`stub ${key} lists identical results, so give one result, or none if the calls only succeed`);
+                }
             }
             for (const [key, args] of (each.calls ?? []).flatMap((call) => Object.entries(call))) {
                 const operation = operations.get(key);

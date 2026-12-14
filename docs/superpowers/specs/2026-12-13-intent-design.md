@@ -58,8 +58,8 @@ refresh:
       calls: [{ NoteStore.load: [] }, { NoteStore.load: [] }]
 ```
 
-1. `before` lists earlier steps on the same view model, in order: run an action (`action`, `in`) or set fields as the user would (`given`). `expect` is checked after the case's own action; `calls` covers every step.
-2. A list of results answers successive calls. It has at least two, one for each time `calls` names the operation. In a list, `{}` is success for an operation that returns nothing.
+1. `before` lists earlier steps on the same view model, in order: run an action (`action`, `in`) or set fields as the user would (`given`). `expect` is checked after the case's own action; `calls` covers every step. A case with `before` takes no `given` of its own, which a load would overwrite: put it in `before`, after the step it follows.
+2. A list of results answers successive calls. It has at least two, not all the same, one for each time `calls` names the operation. In a list, `{}` is success for an operation that returns nothing.
 
 Options weighed, smallest first:
 

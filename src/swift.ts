@@ -219,9 +219,13 @@ Never read the current date, time zone or locale. Calendar arithmetic uses a Gre
     if (component.layer === "state") {
         const fields = Object.entries(component.spec.fields).map(([name, type]) => `    public var ${name}: ${typeOf(type)}`);
         const actions = Object.entries(component.spec.actions).map(([name, a]) => `    public func ${name}(${parameterList(a.input)})`);
-        const tested = Object.values(component.spec.actions).some((a) => a.cases)
+        const cases = Object.values(component.spec.actions).flatMap((a) => a.cases ?? []);
+        let tested = cases.length
             ? "\nTests run the spec's cases against fake services. Never branch on a case's values or bend a rule to pass one. No action throws. Call services one at a time, in the order the rules give."
             : "";
+        if (cases.some((c) => c.before || Object.values(c.stubs ?? {}).some(Array.isArray))) {
+            tested += "\nIn a case, `before` steps run first on the same view model (`given` there is the user's edit), and a list of stub results answers successive calls in order.";
+        }
         const services = servicesUsed(component).map((service) => `\`${lowerFirst(service)}: any ${service}\``);
         const injected = services.length ? `${services.join(", ")} (stored privately, no defaults), then ` : "";
         return `Declare \`@MainActor @Observable public final class ${declaredName(component)}\` with:\n${[...fields, ...actions].join("\n")}

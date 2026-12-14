@@ -696,6 +696,11 @@ actions:
           - { NoteStore.save: [{ title: Mine, body: Old }] }
           - { NoteStore.load: [] }
           - { NoteStore.save: [{ title: Mine, body: Old }] }
+      - name: keeps a body edit
+        before: [{ action: load }, { given: { body: Mine } }]
+        stubs:
+          NoteStore.load: [{ out: { title: Old, body: Old } }, { out: { title: Theirs, body: Old } }]
+        calls: [{ NoteStore.load: [] }, { NoteStore.load: [] }, { NoteStore.save: [{ title: Theirs, body: Mine }] }]
   refresh:
     cases:
       - name: keeps unsaved edits
@@ -703,6 +708,12 @@ actions:
         stubs:
           NoteStore.load: [{ out: { title: Old, body: Old } }, { out: { title: Theirs, body: Theirs } }]
         expect: { title: Mine, body: Theirs }
+        calls: [{ NoteStore.load: [] }, { NoteStore.load: [] }]
+      - name: takes a remote title change
+        before: [{ action: load }, { given: { body: Mine } }]
+        stubs:
+          NoteStore.load: [{ out: { title: Old, body: Old } }, { out: { title: Theirs, body: Old } }]
+        expect: { title: Theirs, body: Mine }
         calls: [{ NoteStore.load: [] }, { NoteStore.load: [] }]
 `;
 const editorFiles = (content = editor) => ({
@@ -738,6 +749,32 @@ test("rejects bad sequences and result lists with clear errors", () => {
     assert.match(bad("{ out: { title: Old, body: Theirs } }", "{ out: { title: Old } }"), /save case 1: stub NoteStore\.load result 2: body/);
     assert.match(bad("{ out: { title: Old, body: Theirs } }", "{}"), /save case 1: stub NoteStore\.load result 2 needs exactly one of out or error/);
     assert.match(bad("{ out: { title: Old, body: Theirs } }", "{ error: Full }"), /Full is not listed in errors of NoteStore\.load/);
+});
+
+test("rejects given beside before, and result lists that never change", () => {
+    const bad = (from: string, to: string) => problems(editorFiles(editor.replace(from, to)));
+    assert.match(
+        bad("      - name: keeps what another device changed\n", "      - name: keeps what another device changed\n        given: { title: Mine }\n"),
+        /save case 1: put given in before, after the step it follows/,
+    );
+    assert.match(
+        bad("{ out: { title: Old, body: Theirs } }]", "{ out: { body: Old, title: Old } }]"),
+        /save case 1: stub NoteStore\.load lists identical results, so give one/,
+    );
+    assert.match(bad("[{ error: Offline }, {}]", "[{}, {}]"), /stub NoteStore\.save lists identical results/);
+});
+
+test("explains sequences to the model only when a view model has them", async () => {
+    const prompts: string[] = [];
+    const generate: Generate = async (request) => {
+        prompts.push(request.prompt);
+        await generator()(request);
+    };
+    const sentence = /`before` steps run first on the same view model/;
+    await build(loadProject(fixture(editorFiles())), { generate, test: passing });
+    assert.match(prompts.at(-1)!, sentence);
+    await build(loadProject(fixture(todoFiles())), { generate, test: passing });
+    assert.doesNotMatch(prompts.at(-1)!, sentence);
 });
 
 test("an earlier step tells two otherwise equal cases apart", () => {
@@ -798,6 +835,13 @@ test("real Swift fails view models that skip the re-read, overwrite it or drop e
     await assert.rejects(run(wrong, prompts), /Nothing was saved[\s\S]*refresh: keeps unsaved edits/);
     assert.match(prompts[1]!, /save: keeps what another device changed/);
     assert.match(prompts[2]!, /save: keeps what another device changed/);
+    const dropsBody = editorState(`${reread}\n        try? await noteStore.save(note: ${merge.replace(/body: body ==.*\)$/, "body: latest.body)")})`);
+    const ignoresTitle = editorState(save, `${reread}\n        ${keep.replace("if title == base.title { title = latest.title }\n        ", "")}`);
+    assert.notEqual(dropsBody, editorState(save));
+    assert.notEqual(ignoresTitle, editorState(save));
+    const later: string[] = [];
+    await assert.rejects(run([dropsBody, ignoresTitle, ignoresTitle], later), /Nothing was saved[\s\S]*refresh: takes a remote title change/);
+    assert.match(later[1]!, /save: keeps a body edit/);
     assert.equal(existsSync(join(root, "swift")), false);
     assert.equal(await run([editorState(save)]), true);
 });
